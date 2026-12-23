@@ -37,7 +37,7 @@ claude plugin marketplace update playing-cat
 claude plugin update playing-cat@playing-cat
 ```
 
-Then restart Claude Code, or run `/reload-plugins`.
+Then restart Claude Code, or run `/reload-plugins`. Each release raises the version, so `claude plugin list` shows which one you have.
 
 ## Remove
 
