@@ -1,0 +1,11 @@
+{
+  "name": "playing-cat",
+  "owner": { "name": "hubert3158" },
+  "plugins": [
+    {
+      "name": "playing-cat",
+      "source": "./",
+      "description": "A cat that runs all over Claude Code while Claude works, plays with your cursor, and makes a mess"
+    }
+  ]
+}

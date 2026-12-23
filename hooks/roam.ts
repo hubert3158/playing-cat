@@ -1,0 +1,411 @@
+import type { Mood, Reach, Throw, Wish } from '../types'
+import { art, tall, wide } from './cast'
+import type { Ink, Kind } from './cast'
+import { pose } from './poses'
+import type { Act } from './poses'
+import { MENACES, NAMES, SCENES, TEASES, fetch, isScene, petted } from './scenes'
+import { SPRITE, mirror } from './scene'
+import { CAT_ROWS, Script, clamp, limits } from './script'
+import type { Cue, Path, Room, Spot, Step } from './script'
+
+export type { Room } from './script'
+type Actor = Spot & {
+  id: string
+  kind: Kind
+  from: Spot
+  to: Spot
+  t: number
+  ticks: number
+  path: Path
+  isHeld: boolean
+  isLeftward: boolean
+  /** Drawn in place of its kind's art. */
+  text?: string
+}
+export type Asks = {
+  wish?: Wish | undefined
+  toss?: Throw | undefined
+  /** In this room's cells, while it is by the cat. */
+  cursor?: (Spot & { clicks: number }) | undefined
+  /** What the working line says. */
+  word?: string | undefined
+}
+export type Sim = {
+  tick: number
+  seed: number
+  cat: Spot
+  isLeftward: boolean
+  now: Step
+  /** Ticks into `now`, and where the cat stood as it began. */
+  t: number
+  from: Spot
+  queue: Step[]
+  /** At play through a turn, at one asked-for scene, or on its way to its nap. */
+  mode: 'play' | 'solo' | 'home'
+  /** Scenes not yet played, so that all come round before one repeats. */
+  bag: string[]
+  scene: string
+  seen: { wish: number; toss: number; clicks: number }
+  /** Scenes begun, to tell when the next one goes for the working line. */
+  played: number
+  isTeasing: boolean
+  /** Ticks it still leaves the cursor alone, so that words by it can be selected. */
+  calm: number
+  cursor: Spot
+  wreck: number
+  cast: Actor[]
+  say: { text: string; left: number } | undefined
+  dust: (Spot & { age: number })[]
+}
+/** One run of the picture; `isSolid` hides the words under it. */
+export type Piece = Spot & { text: string; ink: Ink; isSolid: boolean }
+
+const CALM_TICKS = 60
+const MENACE_EVERY = 2
+const NAP: Step = { act: 'nap', ticks: Infinity }
+
+const inside = (spot: Spot, edge: Spot): Spot => ({
+  x: clamp(spot.x, 0, edge.x),
+  y: clamp(spot.y, 0, edge.y),
+})
+const actor = (id: string, kind: Kind, at: Spot, isLeftward = false): Actor => ({
+  id, kind, x: at.x, y: at.y, from: at, to: at, t: 0, ticks: 0, path: 'line', isHeld: false, isLeftward,
+})
+
+export function start(room: Room, seed: number, asks: Asks = {}): Sim {
+  const cat = limits(room)
+  return {
+    tick: 0, seed, cat, isLeftward: false, now: NAP, t: 0, from: cat, queue: [],
+    mode: 'home', bag: [], scene: 'nap',
+    seen: { wish: asks.wish?.n ?? 0, toss: asks.toss?.n ?? 0, clicks: 0 },
+    played: seed % (MENACE_EVERY * MENACES.length), isTeasing: false, calm: 0, cursor: cat, wreck: 0,
+    cast: [actor('ball', 'ball', { x: Math.max(0, cat.x - 2), y: Math.max(0, room.rows - 1) })],
+    say: undefined, dust: [],
+  }
+}
+
+function travel(one: Actor): Actor {
+  if (one.t >= one.ticks) return one
+  const t = one.t + 1
+  const p = t / one.ticks
+  const q = one.path === 'fall' ? p * p : one.path === 'zip' ? 1 - (1 - p) ** 3 : p
+  let y = one.from.y + (one.to.y - one.from.y) * q
+  if (one.path === 'arc') y -= 4 * q * (1 - q) * 5
+  if (one.path === 'hop') y -= Math.abs(Math.sin(p * Math.PI * 4)) * 2
+  if (one.path === 'flutter') y += Math.sin(p * Math.PI * 6) * 1.5 * (1 - p)
+  return { ...one, t, x: one.from.x + (one.to.x - one.from.x) * q, y }
+}
+
+function heed(cast: Actor[], cue: Cue): Actor[] {
+  if (cue.do === 'say' || cue.do === 'wreck') return cast
+  if (cue.do === 'gone') return cast.filter(one => one.id !== cue.id)
+  if (cue.do === 'put') {
+    const was = cast.filter(one => one.id !== cue.id)
+    const one = actor(cue.id, cue.kind, cue.at, cue.isLeftward)
+    return [...was, cue.text === undefined ? one : { ...one, text: cue.text }]
+  }
+  return cast.map((one): Actor => {
+    if (one.id !== cue.id) return one
+    if (cue.do === 'hold') return { ...one, isHeld: true, ticks: 0, t: 0 }
+    if (cue.do !== 'move') {
+      const at = { x: one.x, y: one.y }
+      return { ...one, isHeld: false, from: at, to: at, ticks: 0, t: 0 }
+    }
+    const dx = cue.to.x - one.x
+    return {
+      ...one, isHeld: false, from: { x: one.x, y: one.y }, to: cue.to, t: 0,
+      ticks: Math.max(1, cue.ticks), path: cue.path,
+      isLeftward: Math.abs(dx) < 1 ? one.isLeftward : dx < 0,
+    }
+  })
+}
+
+/** Where a throw lands in this room, which stands in from the window's corner. */
+export const landing = (toss: { right: number; up: number }, room: Room): Spot => ({
+  x: clamp(room.columns - 1 - toss.right, 0, room.columns - 1),
+  y: clamp(room.rows - 1 - toss.up, 0, room.rows - 1),
+})
+
+export function step(was: Sim, room: Room, mood: Mood, asks: Asks = {}): Sim {
+  const edge = limits(room)
+  let seed = was.seed
+  const random = (): number => {
+    seed = (seed * 48271) % 2147483647
+    return seed / 2147483647
+  }
+  const sim: Sim = {
+    ...was,
+    tick: was.tick + 1,
+    t: was.t + 1,
+    cat: inside(was.cat, edge),
+    cast: was.cast.map(travel),
+    say: was.say !== undefined && was.say.left > 1
+      ? { ...was.say, left: was.say.left - 1 }
+      : undefined,
+    calm: Math.max(0, was.calm - 1),
+    cursor: asks.cursor === undefined ? was.cursor : { x: asks.cursor.x, y: asks.cursor.y },
+    dust: was.dust.map(puff => ({ ...puff, age: puff.age + 1 })).filter(puff => puff.age < 7),
+  }
+  const isPlaying = mood === 'busy'
+
+  /** Drops what it was at; only the ball stays. */
+  const clear = (): Spot => {
+    const ball = sim.cast.find(one => one.id === 'ball' && one.kind === 'ball')
+    const at = {
+      x: clamp(ball?.x ?? sim.cat.x, 0, room.columns - 1),
+      y: clamp(ball?.y ?? room.rows - 1, 0, room.rows - 1),
+    }
+    sim.cast = [actor('ball', 'ball', at)]
+    sim.say = undefined
+    sim.wreck = 0
+    sim.isTeasing = false
+    return at
+  }
+  const script = (): Script => new Script(room, sim.cat, random)
+  const perform = (name: string): void => {
+    const ball = clear()
+    const s = script()
+    if (isScene(name)) SCENES[name](s, ball, asks.word || 'Working')
+    sim.queue = s.steps
+    sim.scene = name
+  }
+  const goHome = (): void => {
+    clear()
+    sim.mode = 'home'
+    sim.scene = 'nap'
+    sim.queue = [...script().dash(edge).steps, NAP]
+  }
+
+  let isDone = sim.t >= sim.now.ticks
+  const { wish, toss, cursor } = asks
+  const isClicked = cursor !== undefined && cursor.clicks > was.seen.clicks
+  if (cursor !== undefined) sim.seen = { ...sim.seen, clicks: cursor.clicks }
+  if (toss !== undefined && toss.n !== was.seen.toss) {
+    // A trick asked for in the same instant gives way to the ball.
+    sim.seen = { ...sim.seen, toss: toss.n, wish: wish?.n ?? sim.seen.wish }
+    clear()
+    const to = landing(toss, room)
+    sim.cast = [actor('ball', 'ball', { x: room.columns - 1, y: room.rows - 1 })]
+    const s = script().move('ball', to, 12, 'arc').say('!')
+    fetch(s, to)
+    sim.queue = s.steps
+    sim.scene = 'fetch'
+    sim.mode = isPlaying ? 'play' : 'solo'
+    isDone = true
+  } else if (wish !== undefined && wish.n !== was.seen.wish) {
+    sim.seen = { ...sim.seen, wish: wish.n }
+    perform(wish.name)
+    // Its next attack on the working line is a full round away.
+    sim.played = Math.floor(sim.played / MENACE_EVERY) * MENACE_EVERY + 1
+    sim.mode = isPlaying ? 'play' : 'solo'
+    isDone = true
+  } else if (cursor !== undefined && (isClicked || (sim.calm === 0 && !sim.isTeasing))) {
+    clear()
+    const s = script()
+    if (isClicked) petted(s)
+    else s.pick(Object.values(TEASES))(s, cursor)
+    sim.queue = s.steps
+    sim.scene = 'tease'
+    sim.isTeasing = true
+    sim.mode = isPlaying ? 'play' : 'solo'
+    isDone = true
+  } else if (isPlaying && sim.mode !== 'play') {
+    if (sim.mode === 'home') {
+      sim.queue = [{ act: 'stretch', ticks: 10 }]
+      isDone = true
+    }
+    sim.mode = 'play'
+  } else if (!isPlaying && sim.mode === 'play') {
+    goHome()
+    isDone = true
+  } else if (sim.now.act === 'nap' && (sim.cat.x !== edge.x || sim.cat.y !== edge.y)) {
+    // The room changed size under it.
+    goHome()
+    isDone = true
+  } else {
+    const { to, ticks, act, lift = 0, after } = sim.now
+    if (after !== undefined) {
+      const { x, y } = sim.cursor
+      const isLeft = x < sim.cat.x + SPRITE / 2
+      const goal = inside(
+        after === 'watch' ? sim.cat
+          : after === 'hang' ? { x: x - 6, y: y + 1 }
+          : { x: isLeft ? x + 1 : x - SPRITE, y: y - 2 },
+        edge,
+      )
+      const dx = goal.x - sim.cat.x
+      const dy = goal.y - sim.cat.y
+      sim.cat = { x: sim.cat.x + clamp(dx, -4, 4), y: sim.cat.y + clamp(dy, -2, 2) }
+      sim.isLeftward = isLeft
+      if (act === 'run' || act === 'bat') {
+        sim.now = { ...sim.now, act: Math.abs(dx) + Math.abs(dy) > 3 ? 'run' : 'bat' }
+      }
+    }
+    if (to !== undefined) {
+      const p = Math.min(1, sim.t / ticks)
+      const q = act === 'skid' ? 1 - (1 - p) ** 2 : act === 'fall' ? p * p : p
+      sim.cat = inside({
+        x: sim.from.x + (to.x - sim.from.x) * q,
+        y: sim.from.y + (to.y - sim.from.y) * q - 4 * q * (1 - q) * lift,
+      }, edge)
+      if (act === 'skid') {
+        const x = sim.cat.x + (sim.isLeftward ? SPRITE : -1)
+        sim.dust = [...sim.dust, { x, y: sim.cat.y + CAT_ROWS - 1, age: 0 }]
+      }
+    }
+  }
+
+  if (isDone) {
+    if (sim.queue.length === 0) {
+      if (sim.isTeasing) sim.calm = CALM_TICKS
+      sim.isTeasing = false
+      sim.played += sim.mode === 'play' ? 1 : 0
+      if (sim.mode !== 'play') goHome()
+      else if (sim.played % MENACE_EVERY === 0) {
+        perform(MENACES[(sim.played / MENACE_EVERY) % MENACES.length] ?? 'menace')
+      } else {
+        if (sim.bag.length === 0) {
+          // Shuffled, the last played kept from coming first.
+          const bag: string[] = NAMES.filter(name =>
+            name !== sim.scene && !(MENACES as readonly string[]).includes(name))
+          for (let i = bag.length - 1; i > 0; i--) {
+            const j = Math.floor(random() * (i + 1))
+            const held = bag[i] as string
+            bag[i] = bag[j] as string
+            bag[j] = held
+          }
+          sim.bag = bag
+        }
+        const [name = 'sit', ...bag] = sim.bag
+        sim.bag = bag
+        perform(name)
+      }
+    }
+    const [now = NAP, ...queue] = sim.queue
+    sim.queue = queue
+    sim.now = now
+    sim.t = 0
+    sim.from = sim.cat
+    for (const cue of now.cues ?? []) {
+      sim.cast = heed(sim.cast, cue)
+      if (cue.do === 'say') sim.say = { text: cue.text, left: cue.ticks }
+      if (cue.do === 'wreck') sim.wreck = cue.stage
+    }
+    if (now.face !== undefined) sim.isLeftward = now.face === 'left'
+    else if (now.act === 'nap') sim.isLeftward = false
+    else if (now.to !== undefined && Math.abs(now.to.x - sim.cat.x) >= 1) {
+      sim.isLeftward = now.to.x < sim.cat.x
+    }
+  }
+
+  sim.cast = sim.cast.map(one => {
+    if (!one.isHeld) return one
+    const width = one.text?.length ?? wide(one.kind)
+    const x = sim.isLeftward ? sim.cat.x - width : sim.cat.x + SPRITE
+    return {
+      ...one,
+      x: clamp(x, 0, room.columns - width),
+      y: clamp(sim.cat.y + 2, 0, room.rows - tall(one.kind)),
+      isLeftward: sim.isLeftward,
+    }
+  })
+  return { ...sim, seed }
+}
+
+/**
+ * Where it notices the cursor: close about the cat, or about where it is going,
+ * and wider once they play. Nowhere for a while after, as words under it cannot
+ * be selected.
+ */
+export function reach(sim: Sim, room: Room): Reach | null {
+  if (sim.calm > 0) return null
+  const [dx, dy] = sim.isTeasing ? [14, 5] : [6, 1]
+  const at = sim.now.to ?? sim.cat
+  const x = clamp(Math.round(at.x) - dx, 0, room.columns - 1)
+  const y = clamp(Math.round(at.y) - dy, 0, room.rows - 1)
+  return {
+    x, y,
+    columns: Math.min(room.columns - x, SPRITE + dx * 2),
+    rows: Math.min(room.rows - y, CAT_ROWS + dy * 2),
+  }
+}
+
+/** Nothing moves but its breath: the picture can be drawn less often. */
+export const isAsleep = (sim: Sim): boolean => sim.now.act === 'nap' && sim.dust.length === 0
+
+/** Cuts a picture into runs; with `solid` rows whole, others word by word. */
+function cut(
+  lines: readonly string[], at: Spot, ink: Ink, isSolidRow: (row: number) => boolean,
+): Piece[] {
+  return lines.flatMap((line, i): Piece[] => {
+    const isSolid = isSolidRow(i)
+    const words = isSolid ? [line.trim()] : line.split(/\s+/)
+    let from = 0
+    return words.filter(word => word !== '').map(text => {
+      const start = line.indexOf(text, from)
+      from = start + text.length
+      return { x: at.x + start, y: at.y + i, text, ink, isSolid }
+    })
+  })
+}
+
+export function pieces(sim: Sim, room: Room, hand?: { right: number; up: number }): Piece[] {
+  const { act }: { act: Act } = sim.now
+  const { lines, solid } = pose(act, act === 'nap' ? sim.tick : sim.t, sim.isLeftward)
+  const x = Math.round(sim.cat.x)
+  const top = Math.round(sim.cat.y) + CAT_ROWS - lines.length
+  const drawn: Piece[] = []
+
+  for (const puff of sim.dust) {
+    drawn.push({
+      x: Math.round(puff.x), y: Math.round(puff.y) - (puff.age > 3 ? 1 : 0),
+      text: puff.age < 2 ? '=' : puff.age < 4 ? '~' : '.', ink: 'dust', isSolid: false,
+    })
+  }
+  const props: Piece[] = []
+  for (const one of sim.cast) {
+    if (act === 'nap' && one.id === 'ball') continue
+    const { frames, hold, ink, isSolid, isTurning, isClose } = art(one.kind)
+    const isRolling = one.kind !== 'ball' || one.t < one.ticks
+    const frame = one.text !== undefined ? [one.text] : frames[isRolling ? Math.floor(sim.tick / hold) % frames.length : 0] ?? []
+    const width = wide(one.kind)
+    const facing = isTurning === true && one.isLeftward
+      ? frame.map(line => mirror(line.padEnd(width), width))
+      : frame
+    const at = { x: Math.round(one.x), y: Math.round(one.y) }
+    ;(isClose === true ? props : drawn).push(...cut(facing, at, ink, () => isSolid === true))
+  }
+  drawn.push(...cut(lines, { x, y: top }, 'cat', i => i >= solid[0] && i < solid[1]), ...props)
+
+  if (act === 'nap') {
+    const stage = Math.floor(sim.tick / 6) % 4
+    for (const [dx, up, text] of ([[8, 1, 'z'], [10, 2, 'z'], [12, 3, 'Z']] as const).slice(0, stage)) {
+      drawn.push({ x: x + dx, y: top - up, text, ink: 'zzz', isSolid: false })
+    }
+  }
+  if (act === 'scratch') {
+    for (let i = 0; i < Math.min(4, Math.floor(sim.t / 4)); i++) {
+      drawn.push({
+        x: sim.isLeftward ? x : x + 10, y: top + i,
+        text: sim.isLeftward ? '\\\\\\' : '///', ink: 'claw', isSolid: false,
+      })
+    }
+  }
+  if (sim.say !== undefined) {
+    const text = ` ${sim.say.text} `
+    drawn.push({
+      x: clamp(x + 2, 0, room.columns - text.length), y: Math.max(0, top - 1),
+      text, ink: 'say', isSolid: true,
+    })
+  }
+  if (hand !== undefined) {
+    drawn.push({ ...landing(hand, room), text: '◐', ink: 'ball', isSolid: false })
+  }
+
+  // What stands half out of the room shows the half that is in it.
+  return drawn.flatMap((one): Piece[] => {
+    if (one.y < 0 || one.y >= room.rows) return []
+    const text = [...one.text].slice(Math.max(0, -one.x), Math.max(0, room.columns - one.x)).join('')
+    return text.trim() === '' ? [] : [{ ...one, x: Math.max(0, one.x), text }]
+  })
+}
