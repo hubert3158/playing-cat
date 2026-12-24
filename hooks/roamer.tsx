@@ -1,6 +1,6 @@
 import type { ClientModule } from 'claude-code'
 
-import type { Cursor, Hand, Mood, Reach, Throw, Wish } from '../types'
+import type { Cursor, Hand, Look, Mood, Reach, Throw, Wish } from '../types'
 import { COLOR, FILL } from './colors'
 import { DYES } from './pixels'
 import { isAsleep, pieces, reach, start, step } from './roam'
@@ -18,6 +18,8 @@ type Props = {
   facts: Facts
   /** Hung from the line that says Claude is working, not from the corner. */
   isOnLine: boolean
+  isPenned?: boolean
+  look: Look
   /** Whether the place where it notices the cursor is still there. */
   isFelt: boolean
   /** How far this region stands in from the window's right edge and its foot. */
@@ -35,7 +37,7 @@ let room: Room = { columns: 0, rows: 0 }
 // The line this hangs from comes and goes within a turn: go on from where it was.
 const kept = new Map<string, Sim>()
 // Asked for and played already, in whichever room.
-let done: Pick<Sim, 'seen' | 'crimes' | 'pets' | 'isGreeted' | 'isGood'> | undefined
+let done: Pick<Sim, 'seen' | 'crimes' | 'pets' | 'isGreeted' | 'isGood' | 'begs' | 'sinceBeg'> | undefined
 
 const seat = (from: { right: number; up: number }, by: Props['inset']): Hand => ({
   right: from.right - by.right,
@@ -48,6 +50,8 @@ const heard = (from: Props, inside: Room): Asks => ({
   word: from.word,
   isGood: from.isGood,
   facts: from.facts,
+  isPenned: from.isPenned,
+  look: from.look,
   cursor: from.cursor === null ? undefined : {
     x: inside.columns - 1 - from.cursor.right,
     y: inside.rows - 1 - from.cursor.up,
@@ -71,9 +75,9 @@ const Roamer: ClientModule<Props, Sim> = (props, surface) => {
     surface.setState(start(room, seed, asks))
     surface.every(TICK_MS, () => {
       if (room.columns === 0 || now === undefined) return
-      const key = `${room.columns}x${room.rows}`
+      const key = `${now.look} ${room.columns}x${room.rows}`
       const asked = heard(now, room)
-      if (sim === undefined) {
+      if (sim?.look !== now.look) {
         const last = kept.get(key) ?? start(room, seed, asked)
         sim = { ...last, ...done }
       }
@@ -82,8 +86,8 @@ const Roamer: ClientModule<Props, Sim> = (props, surface) => {
       kept.delete(key)
       kept.set(key, sim)
       for (const old of kept.keys()) if (kept.size > KEPT_ROOMS) kept.delete(old)
-      const { seen, crimes, pets, isGreeted, isGood } = sim
-      done = { seen, crimes, pets, isGreeted, isGood }
+      const { seen, crimes, pets, isGreeted, isGood, begs, sinceBeg } = sim
+      done = { seen, crimes, pets, isGreeted, isGood, begs, sinceBeg }
       const tell = { reach: surface.isMotionReduced ? null : reach(sim, room), wreck: sim.wreck, crimes, pets }
       const isWrecking = told?.wreck !== tell.wreck
       if (told === undefined || isWrecking

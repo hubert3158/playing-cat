@@ -28,5 +28,6 @@ export const COLOR: Record<Ink, string> = {
   note: '#3a2f1c',
   slate: '#e9f5ec',
   stamp: '#ffffff',
+  machine: '#b7a4ff',
 }
 export const FILL: Partial<Record<Ink, string>> = { cat: '#3b2614', say: '#ffe9b8', coffee: '#4a2a12', spam: '#0d2010', note: '#ffe97a', slate: '#23483a', stamp: '#c2323a' }

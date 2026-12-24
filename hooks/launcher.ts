@@ -1,19 +1,23 @@
 import { tall, wide } from './cast'
-import { SPRITE } from './poses'
+import { cat } from './look'
 import { clamp } from './script'
 import type { Script, Spot } from './script'
 
 // Its own ball machine: it loads the ball, waits, and goes after the shot. The
 // machine stands at the right and shoots left, where a conversation has the
-// fewest words, and in a wide window the game keeps to that side.
+// fewest words, and in a wide window the game keeps to that side. In a narrow and
+// tall one, such as the pane at the side, it has the lower floor to itself: the cat
+// plays above, tips the ball down into it, and gets it shot back up.
 const FLIGHT = 14
-const WIDTH = wide('launcher')
+const GAP = 4
 
-type Game = { s: Script; ball: Spot; isHeld: boolean; caught: number; mouth: Spot; hopper: Spot; post: Spot }
+type Game = { s: Script; ball: Spot; isHeld: boolean; caught: number; mouth: Spot; hopper: Spot; post: Spot; base: number }
 
 const isWide = (s: Script): boolean => s.room.columns >= 70
+const isStacked = (s: Script): boolean =>
+  s.room.columns < cat.columns * 2 + wide('launcher') + 10 && s.room.rows >= cat.rows + tall('launcher') + 4
 const machine = (s: Script): Spot => ({
-  x: s.room.columns - WIDTH - (isWide(s) ? 6 : 0), y: Math.max(0, s.room.rows - tall('launcher')),
+  x: s.room.columns - wide('launcher') - (isWide(s) ? 6 : 0), y: Math.max(0, s.room.rows - tall('launcher')),
 })
 /** The furthest left it plays. */
 const wall = (s: Script): number => (isWide(s) ? Math.round(s.room.columns / 4) : 0)
@@ -23,9 +27,10 @@ const stand = (s: Script, kind: 'launcher' | 'launcherHot' = 'launcher'): Script
 function load(game: Game): void {
   const { s, post, hopper } = game
   if (!game.isHeld) {
-    // From under the machine it gives the ball a push first.
-    if (game.ball.x > machine(s).x - 3) {
-      game.ball = { x: Math.max(0, machine(s).x - 3), y: s.room.rows - 1 }
+    // From under the machine, or off its own floor, it gives the ball a push first.
+    const most = isStacked(s) ? s.room.columns - 1 : machine(s).x - 3
+    if (game.ball.x > most || game.ball.y > game.base) {
+      game.ball = { x: clamp(game.ball.x, 0, most), y: game.base }
       s.move('ball', game.ball, 6)
     }
     const { ball } = game
@@ -44,10 +49,13 @@ function fire({ s, mouth }: Game, says = 'PONG'): Script {
     .put('ball', 'ball', mouth).say(says, 10)
 }
 /** Somewhere worth running to. */
-const aim = ({ s, post }: Game): Spot => ({
-  x: s.int(wall(s), Math.max(wall(s), post.x - 4)),
-  y: s.room.rows - 1 - s.int(0, Math.max(0, Math.min(8, s.edge.y - 2))),
+const aim = (game: Game): Spot => ({
+  x: game.s.int(wall(game.s), reach(game)),
+  y: game.base - game.s.int(0, Math.max(0, Math.min(8, game.post.y - 2))),
 })
+/** The furthest right a ball comes down. */
+const reach = ({ s, post }: Game): number =>
+  isStacked(s) ? s.room.columns - 3 : Math.max(wall(s), post.x - 4)
 function grab(game: Game, lines: readonly string[]): void {
   const { s } = game
   s.cue({ do: 'hold', id: 'ball' })
@@ -75,12 +83,12 @@ const SHOTS = {
   },
   /** Takes it out of the air. */
   air: game => {
-    const { s } = game
+    const { s, post } = game
     charge(game, 16)
-    const to = { x: s.int(wall(s), Math.max(wall(s), s.at.x - 12)), y: s.int(1, Math.max(1, s.edge.y - 3)) }
+    const to = { x: s.int(wall(s), Math.max(wall(s), s.at.x - 12)), y: s.int(1, Math.max(1, post.y - 3)) }
     fire(game).move('ball', { x: Math.max(0, to.x - 2), y: to.y + 4 }, s.leapTicks(to)).leap(to, 3)
     s.gone('puff').cue({ do: 'hold', id: 'ball' }).say(s.pick(['NAILED IT', 'did you SEE that', 'air cat', '10/10']), 26)
-    s.leap({ x: to.x, y: s.edge.y }, 0, 'fall').act('smug', 24)
+    s.leap({ x: to.x, y: post.y }, 0, 'fall').act('smug', 24)
     game.isHeld = true
     game.caught += 1
   },
@@ -89,9 +97,9 @@ const SHOTS = {
     const { s } = game
     s.talk(['is it on?', 'wait, i wasn\'t looking'], 'look', 'left')
     charge(game, 6)
-    const head = { x: s.at.x + SPRITE / 2, y: s.at.y }
+    const head = { x: s.at.x + cat.columns / 2, y: s.at.y }
     fire(game).move('ball', head, 6).act('look', 6, 'left')
-    const to = { x: Math.max(0, head.x - 24), y: s.room.rows - 1 }
+    const to = { x: Math.max(0, head.x - 24), y: game.base }
     s.say('BONK', 14).gone('puff').move('ball', to, 12, 'arc').act('shock', 14)
     s.talk(['i meant to do that', 'headers count', 'it has it in for me'], 'groom')
     s.dash(s.beside(to.x, 'ball', to.y).to).act('bat', 4)
@@ -105,7 +113,7 @@ const SHOTS = {
     stand(s).say('...', 16).act('stare', 18, 'right')
     s.talk(['is it stuck?', 'hello?', 'have you tried turning it off'], 'look', 'right').act('cheat', 20, 'right')
     const to = aim(game)
-    fire(game, 'PONG!').move('ball', { x: s.at.x + SPRITE - 6, y: mouth.y + 2 }, 3).act('shock', 4, 'right')
+    fire(game, 'PONG!').move('ball', { x: s.at.x + cat.columns - 6, y: mouth.y + 2 }, 3).act('shock', 4, 'right')
     chase(game, to, 16)
     grab(game, ['rude machine', 'worth it'])
   },
@@ -116,9 +124,9 @@ const SHOTS = {
     s.say('uh oh', 14)
     const last = aim(game)
     for (let i = 0; i < 5; i++) {
-      const to = { x: s.int(wall(s), Math.max(wall(s), post.x + 8)), y: s.room.rows - 1 }
+      const to = { x: s.int(wall(s), Math.max(wall(s), post.x + 8)), y: game.base }
       stand(s, i % 2 === 0 ? 'launcher' : 'launcherHot')
-      s.put(`more${i}`, 'ball', mouth).move(`more${i}`, to, FLIGHT, 'arc').dash({ x: clamp(to.x - 11, 0, s.edge.x), y: s.edge.y })
+      s.put(`more${i}`, 'ball', mouth).move(`more${i}`, to, FLIGHT, 'arc').dash({ x: clamp(to.x - Math.floor(cat.columns / 2), 0, s.edge.x), y: post.y })
     }
     s.talk(['so many', 'WHICH ONE', 'i have two paws!'], 'shock')
     for (let i = 0; i < 5; i++) s.move(`more${i}`, { x: s.int(wall(s), post.x + 8), y: s.room.rows + 2 }, 10 + i * 3, 'arc')
@@ -129,13 +137,13 @@ const SHOTS = {
   },
   /** Gets in itself. */
   cannon: game => {
-    const { s, hopper, mouth } = game
+    const { s, hopper, mouth, post } = game
     s.talk(['what if i...', 'for science', 'hold my ball'], 'think')
-    s.leap({ x: clamp(hopper.x - 9, 0, s.edge.x), y: clamp(hopper.y - 6, 0, s.edge.y) }, 2)
+    s.leap({ x: clamp(hopper.x - Math.floor(cat.columns * 0.4), 0, s.edge.x), y: clamp(hopper.y - cat.paw - 1, 0, s.edge.y) }, 2)
     stand(s, 'launcherHot').say('3... 2... 1...', 26).act('peek', 28, 'left')
-    const to = { x: wall(s), y: s.room.rows - 1 }
+    const to = { x: wall(s), y: game.base }
     fire(game, 'MEOOOOW').move('ball', to, 24, 'arc')
-    s.leap({ x: clamp(to.x + 2, 0, s.edge.x), y: s.edge.y }, Math.min(6, mouth.y), 'leap').gone('puff')
+    s.leap({ x: clamp(to.x + 2, 0, s.edge.x), y: post.y }, Math.min(6, mouth.y), 'leap').gone('puff')
     s.act('spin', 14).talk(['again. AGAIN.', '10/10 would launch', 'i can see my house'], 'happy')
     game.ball = to
   },
@@ -145,11 +153,13 @@ const ODDS = ['plain', 'plain', 'plain', 'air', 'air', 'air', 'bonk', 'jam', 'st
 /** A few shots in a row. With the machine there already it gets straight on with it. */
 export function launch(s: Script, ball: Spot): void {
   const at = machine(s)
+  const hopper = { x: at.x + Math.floor(wide('launcher') * 0.65), y: Math.max(0, at.y - 1) }
+  const post = isStacked(s)
+    ? { x: clamp(hopper.x - cat.columns, 0, s.edge.x), y: at.y - cat.rows - 1 }
+    : { x: clamp(at.x - cat.columns - GAP, 0, s.edge.x), y: s.edge.y }
   const game: Game = {
-    s, ball, isHeld: false, caught: 0,
+    s, ball, isHeld: false, caught: 0, hopper, post, base: post.y + cat.rows - 1,
     mouth: { x: Math.max(0, at.x - 1), y: at.y },
-    hopper: { x: at.x + WIDTH - 6, y: Math.max(0, at.y - 1) },
-    post: { x: clamp(at.x - SPRITE, 0, s.edge.x), y: s.edge.y },
   }
   if (s.isAgain) stand(s)
   else {

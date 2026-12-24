@@ -1,11 +1,13 @@
-import type { Mood, Reach, Throw, Wish } from '../types'
+import type { Look, Mood, Reach, Throw, Wish } from '../types'
 import { head } from './body'
 import type { Wear } from './body'
 import { art, mirror, tall, wide } from './cast'
 import type { Ink, Kind } from './cast'
 import { Canvas, DYES, strips } from './pixels'
 import type { Dye, Pixels, Strip } from './pixels'
-import { CAT_ROWS, SPRITE, pose } from './poses'
+import { letters } from './letters'
+import { cat, dress } from './look'
+import { pose } from './poses'
 import type { Act, Mien } from './poses'
 import { DREAMS, FLIGHT, MENACES, PLAYS, REGRETS, SCENES, TEASES, fetch, isMenace, isScene, petted } from './scenes'
 import { NO_FACTS, Script, clamp, limits } from './script'
@@ -35,8 +37,12 @@ export type Asks = {
   /** Told to behave: no menace but one asked for by name. */
   isGood?: boolean | undefined
   facts?: Facts | undefined
+  /** In its pane at the side, where it asks to be let out. */
+  isPenned?: boolean | undefined
+  look?: Look | undefined
 }
 export type Sim = {
+  look: Look
   tick: number
   seed: number
   cat: Spot
@@ -72,6 +78,9 @@ export type Sim = {
   /** Ticks Claude has been at this turn. */
   worked: number
   isGreeted: boolean
+  /** Times it asked to be let out, and ticks since the last. */
+  begs: number
+  sinceBeg: number
   cast: Actor[]
   say: { text: string; left: number } | undefined
   dust: (Spot & { age: number })[]
@@ -91,6 +100,10 @@ const MACHINE_SHARE = 0.85
 // How often it thinks twice about what it did.
 const REMORSE = 0.8
 const FUSS_TICKS = 160
+// It asks after a minute, then ever more seldom: 4 minutes, 8, and 16 from there on.
+const FIRST_BEG = 667
+const BEG_EVERY = 2668
+const MOST_BEG_WAITS = 4
 const DREAM_EVERY = 560
 const TICKS_A_MINUTE = 667
 const NAP: Step = { act: 'nap', ticks: Infinity }
@@ -104,14 +117,15 @@ const actor = (id: string, kind: Kind, at: Spot, isLeftward = false): Actor => (
 })
 
 export function start(room: Room, seed: number, asks: Asks = {}): Sim {
-  const cat = limits(room)
+  dress(asks.look ?? 'new')
+  const home = limits(room)
   return {
-    tick: 0, seed, cat, isLeftward: false, now: NAP, t: 0, from: cat, queue: [],
+    look: cat.look, tick: 0, seed, cat: home, isLeftward: false, now: NAP, t: 0, from: home, queue: [],
     mode: 'home', bag: [], regrets: [], scene: 'nap',
     seen: { wish: asks.wish?.n ?? 0, toss: asks.toss?.n ?? 0, clicks: 0 },
-    played: seed % (MENACE_EVERY * MENACES.length), isTeasing: false, isGood: asks.isGood === true, calm: 0, cursor: cat, wreck: 0,
-    wear: undefined, crimes: 0, pets: 0, fuss: 0, sincePet: FUSS_TICKS, worked: 0, isGreeted: false,
-    cast: [actor('ball', 'ball', { x: Math.max(0, cat.x - 2), y: Math.max(0, room.rows - 1) })],
+    played: seed % (MENACE_EVERY * MENACES.length), isTeasing: false, isGood: asks.isGood === true, calm: 0, cursor: home, wreck: 0,
+    wear: undefined, crimes: 0, pets: 0, fuss: 0, sincePet: FUSS_TICKS, worked: 0, isGreeted: false, begs: 0, sinceBeg: 0,
+    cast: [actor('ball', 'ball', { x: Math.max(0, home.x - 2), y: Math.max(0, room.rows - 1) })],
     say: undefined, dust: [],
   }
 }
@@ -159,6 +173,7 @@ export const landing = (toss: { right: number; up: number }, room: Room): Spot =
 })
 
 export function step(was: Sim, room: Room, mood: Mood, asks: Asks = {}): Sim {
+  dress(was.look)
   const edge = limits(room)
   let seed = was.seed
   const random = (): number => {
@@ -177,6 +192,7 @@ export function step(was: Sim, room: Room, mood: Mood, asks: Asks = {}): Sim {
     calm: Math.max(0, was.calm - 1),
     isGood: asks.isGood === true,
     sincePet: was.sincePet + 1,
+    sinceBeg: asks.isPenned === true ? was.sinceBeg + 1 : 0,
     worked: mood === 'busy' ? was.worked + 1 : 0,
     cursor: asks.cursor === undefined ? was.cursor : { x: asks.cursor.x, y: asks.cursor.y },
     dust: was.dust.map(puff => ({ ...puff, age: puff.age + 1 })).filter(puff => puff.age < 7),
@@ -207,6 +223,7 @@ export function step(was: Sim, room: Room, mood: Mood, asks: Asks = {}): Sim {
     const ball = clear()
     const s = script()
     s.isAgain = name === sim.scene
+    s.isPenned = asks.isPenned === true
     if (isScene(name)) SCENES[name](s, ball, asks.word || 'Working')
     sim.queue = s.steps
     sim.scene = name
@@ -227,6 +244,13 @@ export function step(was: Sim, room: Room, mood: Mood, asks: Asks = {}): Sim {
     const [name = 'sit', ...rest] = sim[from]
     sim[from] = rest
     return name
+  }
+  const isBegging = asks.isPenned === true && sim.sinceBeg
+    >= (sim.begs === 0 ? FIRST_BEG : BEG_EVERY * Math.min(MOST_BEG_WAITS, 2 ** (sim.begs - 1)))
+  const beg = (): void => {
+    perform('beg')
+    sim.begs += 1
+    sim.sinceBeg = 0
   }
   const goHome = (): void => {
     clear()
@@ -294,15 +318,19 @@ export function step(was: Sim, room: Room, mood: Mood, asks: Asks = {}): Sim {
     // The room changed size under it.
     goHome()
     isDone = true
+  } else if (isBegging && sim.now.act === 'nap') {
+    beg()
+    sim.mode = 'solo'
+    isDone = true
   } else {
     const { to, ticks, act, lift = 0, after } = sim.now
     if (after !== undefined) {
       const { x, y } = sim.cursor
-      const isLeft = x < sim.cat.x + SPRITE / 2
+      const isLeft = x < sim.cat.x + cat.columns / 2
       const goal = inside(
         after === 'watch' ? sim.cat
-          : after === 'hang' ? { x: x - 11, y: y + 1 }
-          : { x: isLeft ? x + 1 : x - SPRITE, y: y - 5 },
+          : after === 'hang' ? { x: x - Math.floor(cat.columns / 2), y: y + 1 }
+          : { x: isLeft ? x + 1 : x - cat.columns, y: y - cat.paw },
         edge,
       )
       const dx = goal.x - sim.cat.x
@@ -321,8 +349,8 @@ export function step(was: Sim, room: Room, mood: Mood, asks: Asks = {}): Sim {
         y: sim.from.y + (to.y - sim.from.y) * q - 4 * q * (1 - q) * lift,
       }, edge)
       if (act === 'skid') {
-        const x = sim.cat.x + (sim.isLeftward ? SPRITE : -1)
-        sim.dust = [...sim.dust, { x, y: sim.cat.y + CAT_ROWS - 1, age: 0 }]
+        const x = sim.cat.x + (sim.isLeftward ? cat.columns : -1)
+        sim.dust = [...sim.dust, { x, y: sim.cat.y + cat.rows - 1, age: 0 }]
       }
     }
   }
@@ -335,6 +363,7 @@ export function step(was: Sim, room: Room, mood: Mood, asks: Asks = {}): Sim {
       sim.played += sim.mode === 'play' ? 1 : 0
       if (isSorry) perform(draw('regrets', REGRETS))
       else if (sim.mode !== 'play') goHome()
+      else if (isBegging) beg()
       else if (sim.played % MENACE_EVERY === 0 && !sim.isGood) {
         perform(MENACES[(sim.played / MENACE_EVERY) % MENACES.length] ?? 'menace')
       } else {
@@ -366,11 +395,11 @@ export function step(was: Sim, room: Room, mood: Mood, asks: Asks = {}): Sim {
   sim.cast = sim.cast.map(one => {
     if (!one.isHeld) return one
     const width = one.text?.length ?? wide(one.kind)
-    const x = sim.isLeftward ? sim.cat.x - width : sim.cat.x + SPRITE
+    const x = sim.isLeftward ? sim.cat.x - width : sim.cat.x + cat.columns
     return {
       ...one,
       x: clamp(x, 0, room.columns - width),
-      y: clamp(sim.cat.y + 5 - Math.floor(tall(one.kind) / 2), 0, room.rows - tall(one.kind)),
+      y: clamp(sim.cat.y + cat.paw - Math.floor(tall(one.kind) / 2), 0, room.rows - tall(one.kind)),
       isLeftward: sim.isLeftward,
     }
   })
@@ -383,6 +412,7 @@ export function step(was: Sim, room: Room, mood: Mood, asks: Asks = {}): Sim {
  * be selected.
  */
 export function reach(sim: Sim, room: Room): Reach | null {
+  dress(sim.look)
   if (sim.calm > 0) return null
   const [dx, dy] = sim.isTeasing ? [14, 5] : [6, 1]
   const at = sim.now.to ?? sim.cat
@@ -390,8 +420,8 @@ export function reach(sim: Sim, room: Room): Reach | null {
   const y = clamp(Math.round(at.y) - dy, 0, room.rows - 1)
   return {
     x, y,
-    columns: Math.min(room.columns - x, SPRITE + dx * 2),
-    rows: Math.min(room.rows - y, CAT_ROWS + dy * 2),
+    columns: Math.min(room.columns - x, cat.columns + dx * 2),
+    rows: Math.min(room.rows - y, cat.rows + dy * 2),
   }
 }
 
@@ -423,7 +453,7 @@ const GLANCES = [{ x: 1, y: 0 }, { x: 0, y: 0 }, { x: -1, y: 0 }, { x: 0, y: -1 
 
 /** Its eyes keep to whatever moves; its lids and ears have a life of their own. */
 function mien(sim: Sim, x: number, y: number): Mien {
-  const from = { x: x + SPRITE / 2, y: y + 3 }
+  const from = { x: x + cat.columns / 2, y: y + Math.floor(cat.rows / 3) }
   const mover = sim.cast.find(one => one.t < one.ticks && !one.isHeld)
   const glance = GLANCES[Math.floor(sim.tick / 34) % GLANCES.length] ?? GLANCES[0]
   const look = sim.isTeasing ? towards(from, sim.cursor)
@@ -468,12 +498,20 @@ function giant(sim: Sim, room: Room): Piece[] {
   return painted(scaled(on.pixels, by), Math.round((room.columns - 11 * by) / 2), Math.round((room.rows - 5 * by) / 2), room, 'cat')
 }
 
+/** The cat as it stands now, its box's corner there. */
+function self(sim: Sim, x: number, y: number, isLeftward: boolean, how: Mien, room: Room): Piece[] {
+  const { act } = sim.now
+  if (cat.look === 'new') return painted(pose(act, sim.t, sim.tick, isLeftward, how), x, y, room, 'cat')
+  const { lines, solid } = letters(act, sim.t, sim.tick, isLeftward, how)
+  return cut(lines, { x, y: Math.round(y) + cat.rows - lines.length }, 'cat', i => i >= solid[0] && i < solid[1])
+}
+
 function drawn(sim: Sim, one: Actor, room: Room): Piece[] {
   const { frames, hold, ink, isSolid, isTurning, isPixels } = art(one.kind)
   const at = { x: Math.round(one.x), y: Math.round(one.y) }
-  if (one.kind === 'giant') return giant(sim, room)
+  if (one.kind === 'giant' && cat.look === 'new') return giant(sim, room)
   if (one.kind === 'twin') {
-    return painted(pose(sim.now.act, sim.t, sim.tick, !sim.isLeftward, { wear: sim.wear }), at.x, one.y, room, 'cat')
+    return self(sim, at.x, one.y, !sim.isLeftward, { wear: sim.wear }, room)
   }
   // A card keeps its margins; loose words show what is between them.
   if (one.text !== undefined) {
@@ -498,6 +536,7 @@ function drawn(sim: Sim, one: Actor, room: Room): Piece[] {
 const weight = (one: Piece): number => 1 + (one.runs?.length ?? 1)
 
 export function pieces(sim: Sim, room: Room, hand?: { right: number; up: number }): Piece[] {
+  dress(sim.look)
   const { act }: { act: Act } = sim.now
   const x = Math.round(sim.cat.x)
   const all: Piece[] = []
@@ -513,15 +552,13 @@ export function pieces(sim: Sim, room: Room, hand?: { right: number; up: number 
     if (act === 'nap' && one.id === 'ball') continue
     ;(art(one.kind).isClose === true || one.isHeld ? near : all).push(...drawn(sim, one, room))
   }
-  const cat = painted(
-    pose(act, sim.t, sim.tick, sim.isLeftward, mien(sim, x, sim.cat.y)), x, sim.cat.y, room, 'cat',
-  )
-  const top = Math.min(room.rows - 1, ...cat.map(one => one.y))
-  all.push(...cat, ...near)
+  const body = self(sim, x, sim.cat.y, sim.isLeftward, mien(sim, x, sim.cat.y), room)
+  const top = Math.min(room.rows - 1, ...body.map(one => one.y))
+  all.push(...body, ...near)
 
   if (act === 'nap' && sim.say === undefined) {
     const stage = Math.floor(sim.tick / 6) % 4
-    const from = sim.isLeftward ? 2 : 14
+    const from = sim.isLeftward ? 2 : Math.round(cat.columns * 0.62)
     for (const [dx, up, text] of ([[0, 1, 'z'], [2, 2, 'z'], [4, 3, 'Z']] as const).slice(0, stage)) {
       all.push({ x: x + from + dx, y: top - up, text, ink: 'zzz', isSolid: false })
     }
@@ -529,7 +566,7 @@ export function pieces(sim: Sim, room: Room, hand?: { right: number; up: number 
   if (act === 'scratch') {
     for (let i = 0; i < Math.min(5, Math.floor(sim.t / 4)); i++) {
       all.push({
-        x: sim.isLeftward ? x - 1 : x + SPRITE - 2, y: top + 1 + i,
+        x: sim.isLeftward ? x - 1 : x + cat.columns - 2, y: top + 1 + i,
         text: sim.isLeftward ? '\\\\\\' : '///', ink: 'claw', isSolid: false,
       })
     }
@@ -537,7 +574,7 @@ export function pieces(sim: Sim, room: Room, hand?: { right: number; up: number 
   if (sim.say !== undefined) {
     const text = ` ${sim.say.text} `
     all.push({
-      x: clamp(x + 4, 0, room.columns - text.length), y: Math.max(0, top - 1),
+      x: clamp(x + Math.round(cat.columns / 6), 0, room.columns - text.length), y: Math.max(0, top - 1),
       text, ink: 'say', isSolid: true,
     })
   }

@@ -37,6 +37,10 @@ test('hidden and well behaved are remembered, and no trick is claimed where none
   expect((await $.command.run(run('misbehave'))).text).toMatch(/menace again/)
   expect(kept.get('isGood')).toBe(false)
 
+  // It starts out in the pane, and does its tricks there.
+  expect((await $.command.run(run('dance', false))).text).toBe('Cat does: dance')
+  expect(await isThere()).toBe(false)
+  expect((await $.command.run(run('roam', false))).text).toMatch(/only roams/)
   expect((await $.command.run(run('dance', false))).text).toMatch(/only roams in the fullscreen/)
   expect((await $.command.run(run('dance'))).text).toBe('Cat does: dance')
 
@@ -72,29 +76,29 @@ test('/cat old and /cat new swap the cat, and the choice is remembered', async (
     return <Text>nothing</Text>
   })
   await $.session.state({ status: 'idle' })
+  await $.command.run(run('roam'))
   const ui = await $.ui.mount(CELL)
-  const drawn = async (key: string): Promise<string> => {
-    await ui.resize({ columns: 110, rows: 28, in: key })
+  const drawn = async (): Promise<string> => {
+    await ui.resize({ columns: 110, rows: 28, in: 'roamer' })
     await ui.advance(900)
-    return (await ui.findAll({ in: key, type: 'Text' })).map(one => one.text).join('')
+    return (await ui.findAll({ in: 'roamer', type: 'Text' })).map(one => one.text).join('')
   }
-  expect(await drawn('roamer')).toMatch(/[▀▄█]/)
+  expect(await drawn()).toMatch(/[(/\\]/)
+  expect(await drawn()).not.toMatch(/[▀▄█]/)
 
-  expect((await $.command.run(run('old'))).text).toMatch(/old cat is back/)
-  expect(kept.get('look')).toBe('old')
-  const old = await drawn('classic')
-  expect(old).toMatch(/[/\\]/)
-  expect(old).not.toMatch(/[▀▄█]/)
-  expect(await ui.find({ type: 'Client', key: 'roamer' })).toBeUndefined()
-  expect((await $.command.run(run('launcher'))).text).toMatch(/Only the new cat/)
-  expect((await $.command.run(run('list'))).text).not.toMatch(/launcher/)
-  expect((await $.command.run(run('dance'))).text).toBe('Cat does: dance')
+  expect((await $.command.run(run('new'))).text).toMatch(/new cat is here/)
+  expect(kept.get('look')).toBe('new')
+  expect(await drawn()).toMatch(/[▀▄█]/)
+  for (const look of ['old', 'new']) {
+    await $.command.run(run(look))
+    expect((await $.command.run(run('list'))).text).toMatch(/launcher.*timeout/)
+    expect((await $.command.run(run('launcher'))).text).toBe('Cat does: launcher')
+  }
 
-  // The next session finds the old one, until told otherwise.
+  // The next session finds the one it was left with.
+  kept.set('look', 'old')
   await $.session.start(START)
-  expect(await ui.find({ type: 'Client', key: 'classic' })).toBeDefined()
-  await $.command.run(run('new'))
-  expect(await drawn('roamer')).toMatch(/[▀▄█]/)
+  expect(await drawn()).not.toMatch(/[▀▄█]/)
   await ui.unmount()
 })
 
@@ -121,6 +125,7 @@ test('crimes, pets and throws add up across sessions, and nothing else is kept',
   await $.session.start(START)
   expect(kept.get('visits')).toBe(4)
 
+  await $.command.run(run('roam'))
   const ui = await $.ui.mount(CELL)
   const told = { kind: 'cat', reach: null, wreck: 0, isOnLine: false }
   await ui.post({ ...told, crimes: 2, pets: 1 }, { in: 'roamer' })
@@ -131,5 +136,5 @@ test('crimes, pets and throws add up across sessions, and nothing else is kept',
   await $.session.state({ status: 'idle' })
   await ui.unmount()
   expect([kept.get('crimes'), kept.get('pets'), kept.get('throws')]).toEqual([47, 3, 8])
-  expect([...kept.keys()].sort()).toEqual(['crimes', 'last', 'pets', 'throws', 'visits'])
+  expect([...kept.keys()].sort()).toEqual(['crimes', 'last', 'pets', 'place', 'throws', 'visits'])
 })

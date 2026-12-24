@@ -9,10 +9,15 @@ const CELL = {
 // In a file of its own: a cat left over from another test hides a lost click.
 test('a napping cat still feels the cursor after a command, and every click pets it', async ($, on) => {
   on('session.state', (_, e) => ({ status: e.status }))
+  on('session.surfaces', () => ({ value: ['terminal'] }))
+  on('ui.close', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('store.set', () => ({ value: undefined }))
   on('ui.render', ($, e) => {
     const { Text } = $.ui.resolve(e)
     return <Text>nothing</Text>
   })
+  await $.command.run({ command: 'cat', args: 'roam', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 170 } } as never)
   await $.session.state({ status: 'idle' })
   const ui = await $.ui.mount({ ...CELL, surface: 'terminal' })
   await ui.resize({ columns: 110, rows: 28, in: 'roamer' })

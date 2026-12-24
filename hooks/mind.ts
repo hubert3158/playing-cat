@@ -1,6 +1,6 @@
 import { tall, wide } from './cast'
 import type { Kind } from './cast'
-import { SPRITE } from './poses'
+import { cat } from './look'
 import { clamp } from './script'
 import type { Facts, Script, Spot } from './script'
 
@@ -10,11 +10,11 @@ const many = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's
 /** Where a card of these lines stands beside the cat, whole. */
 function beside(s: Script, lines: readonly string[], up = 0): { at: Spot; face: 'left' | 'right' } {
   const width = Math.max(...lines.map(line => [...line].length)) + 2
-  const face = s.at.x + SPRITE + width < s.room.columns || s.at.x < width ? 'right' : 'left'
+  const face = s.at.x + cat.columns + width < s.room.columns || s.at.x < width ? 'right' : 'left'
   return {
     face,
     at: {
-      x: clamp(face === 'right' ? s.at.x + SPRITE : s.at.x - width - 1, 0, s.room.columns - width),
+      x: clamp(face === 'right' ? s.at.x + cat.columns : s.at.x - width - 1, 0, s.room.columns - width),
       y: clamp(s.floor - lines.length + 1 - up, 0, s.room.rows - lines.length),
     },
   }
@@ -30,7 +30,7 @@ export const CONSCIENCE = {
     const corner = { x: isLeft ? 0 : s.edge.x, y: s.edge.y }
     s.slide('walk', corner, 1.2)
     const face = isLeft ? 'left' : 'right'
-    const at = { x: isLeft ? SPRITE : Math.max(0, s.edge.x - 15), y: Math.max(0, s.floor - 2) }
+    const at = { x: isLeft ? cat.columns : Math.max(0, s.edge.x - 15), y: Math.max(0, s.floor - 2) }
     const clock = (left: string): Script => s.card('sign', 'sign', ['TIMEOUT', left.padStart(7)], at)
     clock('0:30').act('away', 12, face)
     clock('0:29').say('...', 11).act('away', 12, face)
@@ -67,10 +67,10 @@ export const CONSCIENCE = {
     s.dash(from)
     const crumbs = 7
     for (let i = 0; i < crumbs; i++) {
-      s.put(`crumb${i}`, 'crumb', { x: s.int(SPRITE, Math.max(SPRITE, s.room.columns - SPRITE)), y: s.room.rows - 1 })
+      s.put(`crumb${i}`, 'crumb', { x: s.int(cat.columns, Math.max(cat.columns, s.room.columns - cat.columns)), y: s.room.rows - 1 })
     }
     const to = { x: isLeft ? s.edge.x : 0, y }
-    const pile = clamp(isLeft ? to.x - 4 : SPRITE + 4, 0, s.room.columns - 1)
+    const pile = clamp(isLeft ? to.x - 4 : cat.columns + 4, 0, s.room.columns - 1)
     const ticks = Math.max(1, Math.ceil(Math.abs(to.x - from.x) / 1.6))
     for (let i = 0; i < crumbs; i++) s.move(`crumb${i}`, { x: pile + i - 3, y: s.room.rows - 1 }, ticks)
     s.cue({ do: 'put', id: 'broom', kind: 'broom', at: from }).cue({ do: 'hold', id: 'broom' }).say('sweep sweep', 30).slide('walk', to, 1.6)
@@ -91,7 +91,7 @@ export const CONSCIENCE = {
   angel: s => {
     s.slide('walk', { x: Math.round(s.edge.x / 2), y: s.edge.y }, 1.6)
     const y = Math.max(1, s.at.y - 2)
-    const [left, right] = [Math.max(0, s.at.x - 8), Math.min(s.room.columns - 9, s.at.x + SPRITE)]
+    const [left, right] = [Math.max(0, s.at.x - 8), Math.min(s.room.columns - 9, s.at.x + cat.columns)]
     const says = (id: string, text: string, isLeft: boolean): Script => {
       const width = text.length + 2
       return s.card(id, 'sign', [text], { x: clamp(isLeft ? left - 2 : right - 2, 0, s.room.columns - width), y: Math.max(0, y - 1) })
@@ -144,7 +144,7 @@ export const CONSCIENCE = {
       ['i will respect the prompt', 'what is a prompt'],
     ] as const)
     s.slide('walk', { x: 0, y: s.edge.y }, 2)
-    const at = { x: Math.min(SPRITE, Math.max(0, s.room.columns - promise.length - 2)), y: Math.max(0, s.floor - 6) }
+    const at = { x: Math.min(cat.columns, Math.max(0, s.room.columns - promise.length - 2)), y: Math.max(0, s.floor - 6) }
     const written: string[] = []
     s.talk('teacher said write it 100 times', 'sorry', 'right')
     for (let i = 0; i < 4; i++) {
@@ -174,7 +174,7 @@ export const CONSCIENCE = {
     s.wear('halo').talk(['i\'ve changed', 'that was the old me'], 'happy').act('blink', 18)
     const kind = 'cup'
     const { to, face } = s.beside(s.middle(kind), kind)
-    const at = s.on(kind, face === 'right' ? to.x + SPRITE : to.x - wide(kind))
+    const at = s.on(kind, face === 'right' ? to.x + cat.columns : to.x - wide(kind))
     s.put('cup', kind, at).act('look', 10, face).slide('walk', to, 1.2).act('stare', 22, face)
     s.talk(['be strong', 'don\'t. don\'t. don\'t.'], 'stare', face)
     s.wear().say('*tap*').act('bat', 5, face)
@@ -185,7 +185,7 @@ export const CONSCIENCE = {
     s.put('gift', 'mouse', s.on('mouse', s.at.x)).cue({ do: 'hold', id: 'gift' }).say('mrrf mrrf', 24)
     const isLeft = middle(s).x < s.at.x
     s.slide('walk', middle(s), 1.3)
-    s.cue({ do: 'drop', id: 'gift' }).move('gift', { x: isLeft ? s.at.x - wide('mouse') : s.at.x + SPRITE, y: s.floor - 2 }, 4, 'fall').talk(['for you. we\'re even now.', 'please accept this mouse'], 'sorry')
+    s.cue({ do: 'drop', id: 'gift' }).move('gift', { x: isLeft ? s.at.x - wide('mouse') : s.at.x + cat.columns, y: s.floor - 2 }, 4, 'fall').talk(['for you. we\'re even now.', 'please accept this mouse'], 'sorry')
     s.act('blink', 12).say('squeak?').act('shock', 8).move('gift', { x: s.room.columns + 2, y: s.floor - 2 }, 16).act('look', 16, 'right')
     s.talk(['it was a rental', 'the thought counts'], 'stare')
   },
@@ -220,7 +220,7 @@ export const WITS = {
   },
   mirror: s => {
     s.slide('walk', { x: clamp(Math.round(s.edge.x / 2) - 14, 0, s.edge.x), y: s.edge.y }, 1.6)
-    const x = Math.min(s.edge.x, s.at.x + SPRITE + 2)
+    const x = Math.min(s.edge.x, s.at.x + cat.columns + 2)
     s.put('twin', 'twin', { x, y: s.at.y }).mark('glass', 'cup', Array(8).fill('|').join('\n'), { x: x - 2, y: s.at.y })
     s.act('look', 16, 'right').talk('who is THAT', 'shock', 'right').say('hisss').act('hiss', 18, 'right')
     s.act('wave', 14, 'right').talk(['oh. it\'s me.', 'he copies me. rude.'], 'look', 'right')
@@ -270,7 +270,7 @@ export const WITS = {
       ['ROADMAP', 'Q1  nap', 'Q2  bigger nap', 'Q3  tuna'],
     ] as const)
     s.slide('walk', { x: 0, y: s.edge.y }, 2).talk('gather round', 'wave', 'right')
-    const at = { x: Math.min(SPRITE, Math.max(0, s.room.columns - 26)), y: Math.max(0, s.floor - 5) }
+    const at = { x: Math.min(cat.columns, Math.max(0, s.room.columns - 26)), y: Math.max(0, s.floor - 5) }
     for (let i = 1; i <= lines.length; i++) s.card('board', 'slate', lines.slice(0, i), at).act('bat', 13, 'right')
     s.talk(['any questions', 'this stays between us', 'phase 2 needs thumbs'], 'smug', 'right').act('look', 16, 'right')
   },
@@ -323,6 +323,52 @@ export const WITS = {
       s.talk(['oh. you\'re back.', 'took you long enough', 'i kept your seat warm'], 'wave')
       if (crimes > 0) s.talk([`record so far: ${many(crimes, 'crime')}`, 'don\'t check the other window'], 'smug')
     }
+  },
+  /** From its pane at the side: may it come out? Nicely, and never twice the same way in a row. */
+  beg: s => {
+    if (!s.isPenned) {
+      s.talk('i\'m already out!', 'happy').talk(['so... snack?', 'what else can i ask for'], 'think')
+      return
+    }
+    const please = '/cat roam'
+    s.slide('walk', { x: Math.round(s.edge.x / 2), y: s.edge.y }, 1.4)
+    const ways: (() => void)[] = [
+      () => {
+        s.say('psst', 14).act('reach', 16).talk(['it looks so big out there', 'i can see the whole screen'], 'look')
+        s.talk(`${please} ? pretty please?`, 'sorry').act('blink', 24)
+      },
+      () => {
+        s.talk('i made a sign', 'happy')
+        const lines = ['pls type', please, '    <3']
+        const { at, face } = beside(s, lines)
+        s.card('sign', 'sign', lines, at).act('look', 30, face).act('blink', 30, face)
+      },
+      () => {
+        s.talk('i\'d be SO good out there', 'sorry').say('(mostly)', 18).act('smug', 20)
+        s.talk(`just type ${please}`, 'blink')
+      },
+      () => {
+        s.slide('walk', { x: 0, y: s.edge.y }, 1.2).act('scratch', 20, 'left')
+        s.talk(['the door is stuck', 'who put a wall here'], 'look').talk(`i think the key is ${please}`, 'think').act('sit', 16)
+      },
+      () => {
+        s.wear('halo').talk('one tiny lap?', 'sit').talk(`${please} . no pressure.`, 'blink').wear().act('loaf', 30)
+      },
+      () => {
+        const lines = ['ROAMING PERMIT', 'name:  cat', 'for:   zoomies', `sign:  ${please}`]
+        s.talk('one small form', 'type')
+        const { at, face } = beside(s, lines)
+        s.card('form', 'note', lines, at).act('look', 34, face).talk('sign here, human', 'sorry', face)
+      },
+    ]
+    s.pick(ways)()
+    s.talk(['whenever you\'re ready', 'i\'ll wait. i\'m patient.', 'ok. love you anyway.'], 'happy')
+  },
+  /** Let out. */
+  freed: s => {
+    s.talk(['FREEDOM!', 'you said YES!', 'best. human. ever.'], 'happy').act('wiggle', 8)
+    s.dash(s.far()).dash(s.far(s.int(0, s.edge.y))).dash(s.far(s.edge.y))
+    s.talk(['i owe you one mouse', 'you won\'t regret this. much.', 'so much room!'], 'smug')
   },
   /** Told to behave, and to misbehave. */
   scolded: s => void s.talk(['fine. FINE.', 'you\'re no fun', 'ok. i\'ll be good.'], 'sorry').wear('halo').act('blink', 24).talk('(for now)', 'smug').wear(),

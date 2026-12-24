@@ -1,15 +1,17 @@
 # playing-cat
 
-A cat for [Claude Code](https://claude.com/claude-code). It runs all over your terminal while Claude works, plays with your cursor, and makes a mess. When Claude is done, it naps in the corner.
+A cat for [Claude Code](https://claude.com/claude-code). It lives in a pane at the side, plays while Claude works, and naps when Claude is done. Now and then it asks, very nicely, to be let out. Type `/cat roam` and it runs all over your terminal, plays with your cursor, and makes a mess.
 
 ```
-     wait. was that bad?
-     i'm putting myself in timeout
-
-  TIMEOUT      ▄     ▄
-     0:28      █▀▄▄▄▀█    are they looking?
-               █ ◐ ◐ █
+                      i'm putting myself in timeout
+                           /\_/\
+   TIMEOUT                (     )    are they looking?
+      0:28                 )   (
+                          /     \
+                         (_______)__/
 ```
+
+There are two cats, and both know every trick: the old one, drawn in letters, and the new one, in pixels. `/cat new` and `/cat old` switch between them.
 
 ## Install
 
@@ -29,7 +31,7 @@ For auto-update, type `/plugin` in Claude Code, open **Marketplaces**, choose `p
 
 Then start Claude Code. In a window that is already open, type `/reload-plugins`.
 
-The cat roams in Claude Code's fullscreen terminal layout. It needs a recent Claude Code: it was built and tested on 2.1.357. [The script](install.sh) runs the same install command and sets `autoUpdate` for this one marketplace in Claude Code's `settings.json`.
+The pane opens by itself when the terminal is at least 144 columns wide; in a narrower one, type `/cat side`. Roaming needs Claude Code's fullscreen terminal layout. It needs a recent Claude Code: it was built and tested on 2.1.357. [The script](install.sh) runs the same install command and sets `autoUpdate` for this one marketplace in Claude Code's `settings.json`.
 
 ## Update
 
@@ -52,10 +54,10 @@ claude plugin uninstall playing-cat@playing-cat
 
 ## Play with it
 
-- **Throw the ball.** Drag the pink `(◐)` at the bottom right and let go, or click it for a random throw. The cat brings it back.
-- **Move your cursor near it.** It pounces, chases, hangs off it, stares, or panics.
+- **Throw the ball.** `/cat throw`, or while it roams, drag the pink `(◐)` at the bottom right and let go. The cat brings it back.
+- **Move your cursor near it** while it roams. It pounces, chases, hangs off it, stares, or panics.
 - **Click it** to pet it. It keeps count, and it has a limit.
-- **Watch it play.** It has a ball machine of its own at the right, where your text usually is not: it loads the ball, waits, and goes after the shot. That is what it does most of the time. Now and then the machine jams, or empties itself, or the cat climbs in.
+- **Watch it play.** It has a ball machine of its own at the right, where your text usually is not: it loads the ball, waits, and goes after the shot. That is what it does most of the time. Now and then the machine jams, or empties itself, or the cat climbs in. In the pane the machine stands below and shoots up.
 - **Leave it be.** About one trick in forty is a menace. The mess is only drawn on top, and it clears itself. Had enough? `/cat behave`.
 
 ## It has a conscience, sort of
@@ -76,10 +78,10 @@ These work while Claude is busy too.
 | `/cat throw` | Throws the ball |
 | `/cat behave` | No more menaces: it still plays, but leaves your words and the working line alone |
 | `/cat misbehave` | A menace again |
-| `/cat old` | Brings back the first cat, drawn in letters |
-| `/cat new` | Back to the pixel cat |
-| `/cat side` | Moves the cat to a pane at the side |
-| `/cat roam` | Lets it loose again |
+| `/cat roam` | Lets it out, to run all over the terminal |
+| `/cat side` | Calls it back to its pane at the side |
+| `/cat new` | The pixel cat |
+| `/cat old` | The cat drawn in letters |
 
 Whether it is hidden, at the side, behaving, old or new is remembered for your next sessions.
 
@@ -112,7 +114,7 @@ claude plugin validate ./playing-cat
 claude plugin test ./playing-cat
 ```
 
-Tricks live in `hooks/scenes.ts`, `hooks/launcher.ts` and `hooks/mind.ts`, poses in `hooks/poses.ts` (its body in `hooks/body.ts`), and everyone else in `hooks/cast.ts`. The old cat is in `hooks/classic`. To release, raise `version` in `.claude-plugin/plugin.json` and push.
+Tricks live in `hooks/scenes.ts`, `hooks/launcher.ts` and `hooks/mind.ts`, poses in `hooks/poses.ts` (its body in `hooks/body.ts`), and everyone else in `hooks/cast.ts`. The old cat's poses are in `hooks/letters.ts`. To release, raise `version` in `.claude-plugin/plugin.json` and push.
 
 ## License
 

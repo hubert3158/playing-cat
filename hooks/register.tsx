@@ -2,13 +2,14 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Cursor, Hand, Look, Mood, Past, Place, Reach, Throw, Wish } from '../types'
-import { NAMES as OLD_NAMES, isScene as isOldScene } from './classic/scenes'
 import { NAMES, isMenace, isScene } from './scenes'
 import { scars, wrecked } from './wreck'
 
 const NAME = 'playing-cat'
 const PANE = { id: NAME, title: 'Cat', columns: 44, rows: 14 }
 const PANE_ROWS = 12
+// With this many the ball machine has a floor of its own, below the cat's.
+const MOST_PANE_ROWS = 20
 // Room the prompt and its footer take, with the scrollbar's column.
 const MARGIN = { columns: 3, rows: 7 }
 // The ball's cell beside the prompt, and how far each picture stands in from the
@@ -19,8 +20,8 @@ const SPINNER_INSET = { right: MARGIN.columns, up: 7 }
 const CORNER_INSET = { right: 0, up: 5 }
 
 const mood = atom({ plugin: 'playing-cat', key: 'mood' } as const, 'idle' as Mood)
-const place = atom({ plugin: 'playing-cat', key: 'place' } as const, 'roam' as Place)
-const look = atom({ plugin: 'playing-cat', key: 'look' } as const, 'new' as Look)
+const place = atom({ plugin: 'playing-cat', key: 'place' } as const, 'side' as Place)
+const look = atom({ plugin: 'playing-cat', key: 'look' } as const, 'old' as Look)
 const wish = atom({ plugin: 'playing-cat', key: 'wish' } as const, { n: 0, name: '' } as Wish)
 const toss = atom({ plugin: 'playing-cat', key: 'toss' } as const, { n: 0, right: 0, up: 0 } as Throw)
 const hand = atom({ plugin: 'playing-cat', key: 'hand' } as const, null as Hand | null)
@@ -45,12 +46,15 @@ const LOOKS: Record<Look, string> = {
 }
 
 const SAYS: Record<Place, string> = {
-  roam: 'Cat is loose. /cat list shows what it can do, /cat hides it.',
+  roam: 'Cat is loose! /cat list shows what it can do, /cat side calls it back, /cat hides it.',
   side: 'Cat is in the side pane. /cat roam lets it loose, /cat hides it.',
   hidden: 'Cat hidden. /cat brings it back.',
 }
 const BEHAVES = 'Cat will behave: it still plays, but leaves your words and the working line alone. /cat misbehave undoes it.'
 const MISBEHAVES = 'Cat is a menace again. /cat behave calms it.'
+const TOO_NARROW = 'Meow? No room for the cat at the side here. /cat roam lets it run around instead.'
+// Said on the first few visits only.
+const HINT_VISITS = 3
 const NO_ROOM = 'The cat only roams in the fullscreen layout, so you would not see it here. /cat side puts it in a pane.'
 
 // A menace asked for between turns, when there is no working line to go for.
@@ -58,14 +62,24 @@ let owed: string | undefined
 // Whether that line is up. The session's state will not tell: a slash command run
 // between turns counts as busy too.
 let isLineUp = false
+// Where it comes back to from hiding.
+let before: Exclude<Place, 'hidden'> = 'side'
 // What this session adds to the record, and how much of it is written down.
 const tally = { crimes: 0, pets: 0, throws: 0 }
 let written = { ...tally }
 
-async function seat($: EngineInterface, to: Place): Promise<void> {
+/** Whether it can be seen there, as far as this can tell. */
+async function seat($: EngineInterface, to: Place): Promise<boolean> {
+  if (to !== 'hidden') before = to
   await update($, place, () => to)
-  if (to === 'side') await $.ui.open(PANE)
-  else await $.ui.close({ id: PANE.id })
+  if (to === 'side') return (await $.ui.open(PANE)).isPlaced
+  await $.ui.close({ id: PANE.id })
+  return true
+}
+async function settle($: EngineInterface): Promise<void> {
+  const to = await read($, place)
+  if (await seat($, to)) return
+  if ((await read($, past)).visits <= HINT_VISITS) $.ui.toast(TOO_NARROW, { timeoutMs: 9000 })
 }
 /** For the sessions to come; the cat does as told in this one even if that fails. */
 async function keep($: EngineInterface, key: 'place' | 'isGood' | 'look', value: Place | Look | boolean): Promise<void> {
@@ -109,7 +123,8 @@ async function remember($: EngineInterface): Promise<void> {
 }
 /** Throws the ball there, or anywhere. */
 async function hurl($: EngineInterface, at?: Hand): Promise<void> {
-  const to = at ?? { right: 5 + Math.random() * 90, up: 6 + Math.random() * 22 }
+  const [far, high] = (await read($, place)) === 'side' ? [PANE.columns - 12, PANE_ROWS - 4] : [90, 22]
+  const to = at ?? { right: 5 + Math.random() * far, up: 6 + Math.random() * high }
   await update($, hand, () => null)
   await update($, toss, was => ({ n: was.n + 1, ...to }))
   await update($, past, was => ({ ...was, throws: was.throws + 1 }))
@@ -129,15 +144,14 @@ export const register: Register = on => {
       await update($, isHere, () => true)
       await arrive($)
     }
-    void seat($, await read($, place))
+    void settle($)
 
     return next(e)
   })
 
   on('command.run', { command: 'cat' }, async ($, e) => {
     const asked = e.args.trim().toLowerCase()
-    const cat = await read($, look)
-    if (asked === 'list') return { text: `/cat throw, or /cat and one of: ${(cat === 'old' ? OLD_NAMES : NAMES).join(', ')}` }
+    if (asked === 'list') return { text: `/cat throw, or /cat and one of: ${NAMES.join(', ')}` }
     if (asked === 'old' || asked === 'new') {
       // What the other was in the middle of stays with it.
       owed = undefined
@@ -156,15 +170,16 @@ export const register: Register = on => {
       return { text: good ? BEHAVES : MISBEHAVES }
     }
     const isSeen = e.presentation.isFullscreen || (await $.session.surfaces()).includes('desktop')
-    if (cat === 'old' && isScene(asked) && !isOldScene(asked)) {
-      return { text: `Only the new cat does "${asked}". /cat new brings it back.` }
-    }
     if (asked === 'throw' || isScene(asked)) {
-      if (!isSeen) return { text: NO_ROOM }
-      if ((await read($, place)) !== 'roam') await seat($, 'roam')
+      // It does its tricks where it is.
+      const isInPane = (await read($, place)) !== 'roam' && (await seat($, 'side'))
+      if (!isInPane) {
+        if (!isSeen) return { text: NO_ROOM }
+        if ((await read($, place)) !== 'roam') await seat($, 'roam')
+      }
       if (asked === 'throw') await hurl($)
       else await update($, wish, was => ({ n: was.n + 1, name: asked }))
-      if (isMenace(asked) && !isLineUp) {
+      if (isMenace(asked) && !isInPane && !isLineUp) {
         owed = asked
         return { text: `Cat practises: ${asked}. The real thing comes when Claude works.` }
       }
@@ -174,8 +189,9 @@ export const register: Register = on => {
       return { text: `The cat does not know "${asked}". /cat list shows what it does.` }
     }
     const now = await read($, place)
-    const to: Place = asked !== '' ? asked : now === 'hidden' ? 'roam' : 'hidden'
+    const to: Place = asked !== '' ? asked : now === 'hidden' ? before : 'hidden'
     await seat($, to)
+    if (to === 'roam' && now === 'side') await update($, wish, was => ({ n: was.n + 1, name: 'freed' }))
     await keep($, 'place', to)
 
     return { text: to === 'roam' && !isSeen ? NO_ROOM : SAYS[to] }
@@ -207,10 +223,12 @@ export const register: Register = on => {
   })
 
   on('ui.message', async ($, e, next) => {
-    if (e.element === 'roamer' || e.element === 'classic') {
+    if (e.element === 'roamer' || e.element === 'cat') {
       const told = e.data as { reach: Reach | null; wreck: number; isOnLine: boolean; crimes: number; pets: number }
       tally.crimes = Math.max(tally.crimes, count(told.crimes))
       tally.pets = Math.max(tally.pets, count(told.pets))
+      // From its pane it reaches neither the cursor nor the working line.
+      if (e.element === 'cat') return next(e)
       isLineUp = told.isOnLine
       if (isLineUp && owed !== undefined) {
         const name = owed
@@ -265,6 +283,7 @@ export const register: Register = on => {
       hand: await read($, hand),
       cursor: await read($, cursor),
       word,
+      look: cat,
       isGood: await read($, isGood),
       facts: { ...(await read($, past)), minutes: 0 },
       isOnLine: true,
@@ -276,9 +295,7 @@ export const register: Register = on => {
       <Box flexDirection="column">
         {await next(line)}
         <Box position="absolute" left={0} bottom={0} width={columns} height={rows}>
-          {cat === 'old'
-            ? <Client key="classic" module="./classic/roamer.tsx" props={props} width={columns} height={rows} />
-            : <Client key="roamer" module="./roamer.tsx" props={props} width={columns} height={rows} />}
+          <Client key="roamer" module="./roamer.tsx" props={props} width={columns} height={rows} />
           {near !== null && near.x + near.columns <= columns && near.y + near.rows <= rows && (
             <Box position="absolute" left={near.x} top={near.y} width={near.columns} height={near.rows}>
               <Client
@@ -332,6 +349,7 @@ export const register: Register = on => {
       hand: await read($, hand),
       cursor: await read($, cursor),
       word: '',
+      look: cat,
       isGood: await read($, isGood),
       facts: { ...(await read($, past)), minutes: 0 },
       isOnLine: false,
@@ -344,9 +362,7 @@ export const register: Register = on => {
         <Client key="hand" module="./hand.tsx" props={{}} width={HAND_COLUMNS} height={1} />
         {isNapping && (
           <Box position="absolute" anchor="above" right={0} width={floatColumns} height={floatRows}>
-            {cat === 'old'
-              ? <Client key="classic" module="./classic/roamer.tsx" props={props} width={floatColumns} height={floatRows} />
-              : <Client key="roamer" module="./roamer.tsx" props={props} width={floatColumns} height={floatRows} />}
+            <Client key="roamer" module="./roamer.tsx" props={props} width={floatColumns} height={floatRows} />
             {near !== null && near.x + near.columns <= floatColumns && near.y + near.rows <= floatRows && (
               <Box position="absolute" left={near.x} top={near.y} width={near.columns} height={near.rows}>
                 <Client
@@ -368,13 +384,9 @@ export const register: Register = on => {
     const now = await read($, mood)
     if (e.surface === 'terminal' || e.surface === 'desktop') {
       const { Box, Client, Text } = $.ui.resolve(e)
-      if ((await read($, look)) === 'old') {
-        return (
-          <Box flexDirection="column" width={e.props.bodyColumns}>
-            <Client key="classic" module="./classic/cat.tsx" props={{ mood: now }} width="100%" />
-          </Box>
-        )
-      }
+      const cat = await read($, look)
+      const spare = e.props.placement === 'inline' ? PANE_ROWS : e.props.scroll.bodyRows - 1
+      const rows = Math.max(LEAST[cat].rows, Math.min(spare, MOST_PANE_ROWS))
 
       return (
         <Box flexDirection="column" width={e.props.bodyColumns}>
@@ -383,11 +395,11 @@ export const register: Register = on => {
             module="./roamer.tsx"
             props={{
               mood: now, wish: await read($, wish), toss: await read($, toss), hand: null, cursor: null,
-              word: '', isGood: await read($, isGood), facts: { ...(await read($, past)), minutes: 0 },
-              isOnLine: false, isFelt: true, inset: CORNER_INSET,
+              word: '', look: cat, isGood: await read($, isGood), facts: { ...(await read($, past)), minutes: 0 },
+              isOnLine: false, isFelt: true, isPenned: true, inset: CORNER_INSET,
             }}
             width="100%"
-            height={PANE_ROWS}
+            height={rows}
           />
           <Text dimColor>{CAPTION[now]}</Text>
         </Box>

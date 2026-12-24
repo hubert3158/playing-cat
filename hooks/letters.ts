@@ -1,8 +1,38 @@
-import { batting, chasing, mirror, napping, sitting } from './scene'
+import type { Wear } from './body'
+import { mirror } from './cast'
+import type { Act, Mien } from './poses'
 
-/** `solid` is the span of rows whose inside hides the words beneath. */
-export type Pose = { lines: string[]; solid: readonly [number, number] }
-type Sheet = { frames: string[][]; hold: number; solid: readonly [number, number] }
+/** The first cat, in letters: rows of text, and the span of them whose inside hides the words beneath. */
+export type Letters = { lines: string[]; solid: readonly [number, number] }
+type Sheet = { frames: readonly (readonly string[])[]; hold: number; solid: readonly [number, number] }
+
+const COLUMNS = 13
+const flip = (line: string): string => mirror(line, COLUMNS)
+const chasing = (tick: number): string[] => [
+  tick % 4 < 2 ? '\\     /\\_/\\' : '|     /\\_/\\',
+  ' \\___( ^.^ )',
+  ' (      )',
+  tick % 2 === 0 ? '  /\\   /\\' : '   |\\  |\\',
+]
+const batting = (tick: number): string[] => [
+  '/     /\\_/\\',
+  ' \\___( >.< )',
+  tick % 4 < 2 ? ' (      )__/' : ' (      )___',
+  '  /\\   |',
+]
+const sitting = (tick: number): string[] => [
+  '  /\\_/\\',
+  tick % 24 < 2 ? ' ( -.- )' : ' ( o.o )',
+  '  > ^ <',
+  ' /     \\',
+  tick % 12 < 6 ? '(_______)__/' : '(_______)__~',
+]
+const napping = (tick: number): string[] => [
+  '  /\\_/\\',
+  tick % 24 < 12 ? ' ( -.- )___' : ' ( -.- )~~~',
+  '  \\ v      \\',
+  '   `--~~---\'',
+]
 
 const LOAF = ['  /\\_/\\', ' ( ^.^ )___', ' (_________)~']
 const BELLY_UP = ['  _n___n__', ' (        )~', ' ( ^u^ )--\'', '  \\/-\\/']
@@ -20,12 +50,12 @@ const standing = (face: string, legs = '  ||   ||', tail = '\\'): string[] => [
 /** Every pose, drawn facing right: `hold` ticks to a frame, over and over. */
 const SHEETS = {
   nap: { frames: every(24, napping), hold: 1, solid: [1, 4] },
-  sit: { frames: every(24, t => sitting(t).map(l => l.replace('?', ''))), hold: 1, solid: [1, 5] },
+  sit: { frames: every(24, sitting), hold: 1, solid: [1, 5] },
   run: { frames: every(4, chasing), hold: 1, solid: [1, 3] },
   walk: { frames: every(4, chasing), hold: 3, solid: [1, 3] },
   bat: { frames: every(4, batting), hold: 1, solid: [1, 3] },
   spin: {
-    frames: every(4, t => (t < 2 ? chasing(t) : chasing(t).map(line => mirror(line)))), hold: 1, solid: [1, 3],
+    frames: every(4, t => (t < 2 ? chasing(t) : chasing(t).map(line => flip(line)))), hold: 1, solid: [1, 3],
   },
   skid: {
     frames: [['|    /\\_/\\', ' \\__( O_O )', ' (     )', '  \\\\_  \\\\_']], hold: 1, solid: [1, 3],
@@ -39,7 +69,7 @@ const SHEETS = {
     hold: 2, solid: [1, 3],
   },
   flip: {
-    frames: [LOAF, LOAF.map(line => mirror(line)), BELLY_UP.map(line => mirror(line)), BELLY_UP], hold: 2, solid: [1, 3],
+    frames: [LOAF, LOAF.map(line => flip(line)), BELLY_UP.map(line => flip(line)), BELLY_UP], hold: 2, solid: [1, 3],
   },
   wiggle: {
     frames: [
@@ -56,7 +86,7 @@ const SHEETS = {
     hold: 4, solid: [1, 3],
   },
   roll: {
-    frames: [LOAF, BELLY_UP, LOAF.map(line => mirror(line)), BELLY_UP.map(line => mirror(line))], hold: 3, solid: [1, 3],
+    frames: [LOAF, BELLY_UP, LOAF.map(line => flip(line)), BELLY_UP.map(line => flip(line))], hold: 3, solid: [1, 3],
   },
   loaf: { frames: [LOAF, ['  /\\_/\\', ' ( -.- )___', ' (_________)-']], hold: 9, solid: [1, 3] },
   belly: { frames: [BELLY_UP, ['  _n___n__', ' (        )-', ' ( -u- )--\'', '  \\/-\\/']], hold: 8, solid: [1, 3] },
@@ -76,7 +106,7 @@ const SHEETS = {
   yawn: { frames: [upright('-.-'), upright('-o-'), upright('>O<'), upright('-o-')], hold: 5, solid: [1, 5] },
   blink: { frames: [upright('o.o'), upright('-.-'), upright('-.-')], hold: 6, solid: [1, 5] },
   happy: { frames: [upright('^.^'), upright('^w^', '  > ^ <', '(_______)__~')], hold: 5, solid: [1, 5] },
-  look: { frames: [upright('o.o '.trim()), upright('o.O'), upright('O.o')], hold: 6, solid: [1, 5] },
+  look: { frames: [upright('o.o'), upright('o.O'), upright('O.o')], hold: 6, solid: [1, 5] },
   chatter: { frames: [standing('o.o'), standing('oWo'), standing('o.o'), standing('o-o', '  ||   ||', '|')], hold: 1, solid: [1, 3] },
   knead: {
     frames: [standing('-w-', '  ||  _||'), standing('-w-', '  ||   |_')], hold: 3, solid: [1, 3],
@@ -159,13 +189,40 @@ const SHEETS = {
     hold: 2, solid: [1, 5],
   },
   float: { frames: [upright('o.o', '  >   <', '  U   U ~'), upright('O.O', '  <   >', '  U   U _')], hold: 5, solid: [1, 4] },
-} as const satisfies Record<string, Sheet>
+  wave: { frames: [upright('^.^', '  > ^ </'), upright('^.^', '  > ^ <\\', '(_______)__~')], hold: 4, solid: [1, 5] },
+  think: { frames: [upright('-.o', '  > ^_/'), upright('o.-', '  > ^_/', '(_______)__~')], hold: 14, solid: [1, 5] },
+  sorry: { frames: [upright(';.;', '  > v <', '(_______)___'), upright('u.u', '  > v <', '(_______)___')], hold: 14, solid: [1, 5] },
+  smug: { frames: [upright('-w-'), upright('-w-', '  > ^ <', '(_______)__~')], hold: 5, solid: [1, 5] },
+  stare: { frames: [upright('O.O')], hold: 1, solid: [1, 5] },
+  /** Its back turned, facing the wall. */
+  away: { frames: [upright('   ', '  )   ('), upright('   ', '  )   (', '(_______)__~')], hold: 9, solid: [1, 5] },
+  /** The same, but it peeks round to see whether anyone is looking. */
+  cheat: { frames: [upright('  o', '  )   ('), upright('   ', '  )   (')], hold: 9, solid: [1, 5] },
+} as const satisfies Record<Act, Sheet>
 
-export type Act = keyof typeof SHEETS
-export const ACTS = Object.keys(SHEETS) as Act[]
 
-export function pose(act: Act, t: number, isLeftward: boolean): Pose {
+const HEAD = '/\\_/\\'
+/** On a row of its own, over the ears. */
+const WEAR: Partial<Record<Wear, string>> = { halo: '(===)', horns: 'w   w', wig: '@@@@@', cone: ' /*\\ ', hat: '.[=].' }
+
+/** Drawn facing right, then turned round; `time` runs on from pose to pose. */
+export function letters(act: Act, t: number, time: number, isLeftward: boolean, mien: Mien = {}): Letters {
+  const { look, wear, isBlinking } = mien
   const { frames, hold, solid }: Sheet = SHEETS[act]
-  const lines = frames[Math.floor(t / hold) % frames.length] ?? []
-  return { lines: isLeftward ? lines.map(line => mirror(line)) : lines, solid }
+  const frame = frames[Math.floor((act === 'nap' ? time : t) / hold) % frames.length] ?? []
+  const eyes = isBlinking === true ? '( -.- )' : look === undefined || look.x === 0 ? '( o.o )' : look.x < 0 ? '(o.o  )' : '(  o.o)'
+  const lines = (isLeftward ? frame.map(flip) : [...frame]).map(line => {
+    const seen = line.replace('( o.o )', eyes)
+    return wear === 'glasses' ? seen.replace(/\( ?(\S)(\S)\S {0,2}\)/, '( 0$20 )') : seen
+  })
+  const over = wear === undefined ? undefined : WEAR[wear]
+  const row = lines.findIndex(line => line.includes(HEAD))
+  if (over === undefined || row < 0) return { lines, solid }
+  const at = (lines[row] ?? '').indexOf(HEAD)
+  if (row > 0) {
+    const was = (lines[row - 1] ?? '').padEnd(at + over.length)
+    lines[row - 1] = was.slice(0, at) + over + was.slice(at + over.length)
+    return { lines, solid }
+  }
+  return { lines: [' '.repeat(at) + over, ...lines], solid: [solid[0] + 1, solid[1] + 1] }
 }

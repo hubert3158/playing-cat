@@ -1,7 +1,7 @@
 import type { Kind } from './cast'
 import { tall, wide } from './cast'
 import type { Wear } from './body'
-import { CAT_ROWS, SPRITE } from './poses'
+import { cat } from './look'
 import type { Act } from './poses'
 
 export type Room = { columns: number; rows: number }
@@ -28,15 +28,14 @@ export type Step = {
   cues?: Cue[]
 }
 
-export { CAT_ROWS }
 const RUN_SPEED = 2.5
 const SKID = 9
 
 export const clamp = (n: number, low: number, high: number): number =>
   Math.max(low, Math.min(Math.max(low, high), n))
 export const limits = (room: Room): Spot => ({
-  x: Math.max(0, room.columns - SPRITE),
-  y: Math.max(0, room.rows - CAT_ROWS),
+  x: Math.max(0, room.columns - cat.columns),
+  y: Math.max(0, room.rows - cat.rows),
 })
 
 export const block = (lines: readonly string[]): string => {
@@ -69,6 +68,8 @@ export class Script {
   readonly edge: Spot
   /** The same scene came just before. */
   isAgain = false
+  /** It is in its pane at the side, and would rather not be. */
+  isPenned = false
   private waiting: Cue[] = []
 
   constructor(
@@ -81,7 +82,7 @@ export class Script {
   }
 
   get floor(): number {
-    return this.at.y + CAT_ROWS - 1
+    return this.at.y + cat.rows - 1
   }
   get isOnLeft(): boolean {
     return this.at.x < this.edge.x / 2
@@ -106,13 +107,13 @@ export class Script {
   /** Somewhere in the middle, with room for the cat at either side of it. */
   middle(kind: Kind): number {
     return this.int(
-      Math.min(SPRITE + 2, this.room.columns / 2),
-      Math.max(this.room.columns / 2, this.room.columns - SPRITE - 2 - wide(kind)),
+      Math.min(cat.columns + 2, this.room.columns / 2),
+      Math.max(this.room.columns / 2, this.room.columns - cat.columns - 2 - wide(kind)),
     )
   }
   beside(x: number, kind: Kind, floor = this.floor): { to: Spot; face: 'left' | 'right' } {
-    const y = clamp(floor - CAT_ROWS + 1, 0, this.edge.y)
-    const left = x - SPRITE
+    const y = clamp(floor - cat.rows + 1, 0, this.edge.y)
+    const left = x - cat.columns
     const right = x + wide(kind)
     const isFromLeft = left >= 0 && (right > this.edge.x || this.at.x <= x)
     return isFromLeft

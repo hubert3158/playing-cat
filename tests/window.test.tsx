@@ -12,13 +12,17 @@ const run = (args: string) => ({
 
 test('/cat plays a trick, throws the ball, and hides both cat and ball', async ($, on) => {
   on('session.state', (_, e) => ({ status: e.status }))
+  on('session.surfaces', () => ({ value: ['terminal'] }))
   on('ui.close', () => ({ value: undefined }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('store.set', () => ({ value: undefined }))
   on('ui.render', ($, e) => {
     const { Text } = $.ui.resolve(e)
     return <Text>nothing</Text>
   })
 
+  await $.command.run(run('roam'))
+  await $.command.run(run('new'))
   const ui = await $.ui.mount({ ...CELL, surface: 'terminal' })
   await ui.resize({ columns: 120, rows: 30, in: 'roamer' })
   await ui.advance(300)
@@ -60,10 +64,16 @@ test('/cat plays a trick, throws the ball, and hides both cat and ball', async (
 
 test('the messiest scenes still draw in a very large window', async ($, on) => {
   on('session.state', (_, e) => ({ status: e.status }))
+  on('session.surfaces', () => ({ value: ['terminal'] }))
+  on('ui.close', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('store.set', () => ({ value: undefined }))
   on('ui.render', ($, e) => {
     const { Text } = $.ui.resolve(e)
     return <Text>nothing</Text>
   })
+  await $.command.run(run('roam'))
+  await $.command.run(run('new'))
   const ui = await $.ui.mount({ ...CELL, surface: 'terminal' })
   await ui.resize({ columns: 360, rows: 90, in: 'roamer' })
   await ui.advance(300)
@@ -80,6 +90,10 @@ test('the messiest scenes still draw in a very large window', async ($, on) => {
 
 test('damage changes the word on the working line, never a message or the prompt', async ($, on) => {
   on('session.state', (_, e) => ({ status: e.status }))
+  on('session.surfaces', () => ({ value: ['terminal'] }))
+  on('ui.close', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('store.set', () => ({ value: undefined }))
   on('ui.render', ($, e) => {
     const { Text } = $.ui.resolve(e)
     const props = e.props as { word?: string; message?: string | null }
@@ -91,6 +105,7 @@ test('damage changes the word on the working line, never a message or the prompt
     props: { word: 'Calculating', message, suffix: '…', mode: 'thinking' as const },
   })
 
+  await $.command.run(run('roam'))
   const ui = await $.ui.mount(line(null))
   expect(await ui.find({ type: 'Text', text: 'Calculating' })).toBeDefined()
   await ui.post({ kind: 'cat', reach: { x: 5, y: 5, columns: 20, rows: 7 }, wreck: 3, isOnLine: true }, { in: 'roamer' })

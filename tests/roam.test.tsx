@@ -41,9 +41,9 @@ test('a turn is mostly ball, rarely a menace, and in the end everything, all ove
 })
 
 test('its machine fires what it was fed, and the cat gets every ball back', () => {
-  for (const room of ROOMS) {
-    for (let seed = 1; seed < 9; seed++) {
-      let sim = start(room, seed * 7919)
+  for (const [room, look] of [...ROOMS, { columns: 42, rows: 20 }].flatMap(one => [[one, 'old'], [one, 'new']] as const)) {
+    for (let seed = 1; seed < 6; seed++) {
+      let sim = start(room, seed * 7919, { look })
       let shots = 0
       let was = true
       do {
@@ -195,4 +195,22 @@ test('petted too much it bites, and it knows how long you were gone', () => {
     words += back.say?.text ?? ''
   }
   expect(words).toMatch(/3 days\. i counted\./)
+})
+
+test('begging comes after a minute in the pane, then waits longer each time, and never anywhere else', () => {
+  const room = { columns: 42, rows: 20 }
+  const begun = (isPenned: boolean): number[] => {
+    let sim = start(room, 5, { look: 'old' })
+    const at: number[] = []
+    for (let i = 0; i < 24000; i++) {
+      const { begs } = sim
+      sim = step(sim, room, 'idle', { isPenned })
+      if (sim.begs > begs) at.push(i)
+    }
+    return at
+  }
+  const at = begun(true)
+  const gaps = at.map((one, i) => one - (at[i - 1] ?? 0))
+  expect(gaps.slice(0, 3).map(gap => Math.round(gap / 667))).toEqual([1, 4, 8])
+  expect(begun(false)).toEqual([])
 })

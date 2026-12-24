@@ -1,6 +1,6 @@
 {
   "name": "playing-cat",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "A cat that runs all over Claude Code while Claude works, plays with your cursor, and makes a mess",
   "author": { "name": "hubert3158", "url": "https://github.com/hubert3158" },
   "homepage": "https://github.com/hubert3158/playing-cat",

@@ -2,8 +2,8 @@ import { tall, wide } from './cast'
 import type { Kind } from './cast'
 import { launch } from './launcher'
 import { CONSCIENCE, WITS } from './mind'
-import { SPRITE } from './poses'
-import { CAT_ROWS, clamp } from './script'
+import { cat } from './look'
+import { clamp } from './script'
 import type { Script, Spot } from './script'
 
 type Scene = (s: Script, ball: Spot, word: string) => void
@@ -22,7 +22,7 @@ function hunt(s: Script, kind: Kind, path: 'line' | 'hop' | 'flutter', isCaught:
   s.slide('stalk', { x: to.x - away * Math.min(5, Math.abs(to.x - back.x)), y: to.y }, 0.5, face)
   s.say('!').act('wiggle', 14, face)
   for (let turn = 0; turn < 2; turn++) {
-    const run = s.on(kind, turn === 0 ? s.int(0, s.room.columns) : s.middle(kind), s.int(CAT_ROWS, s.room.rows - 1))
+    const run = s.on(kind, turn === 0 ? s.int(0, s.room.columns) : s.middle(kind), s.int(cat.rows, s.room.rows - 1))
     const next = s.beside(run.x, kind, run.y + tall(kind) - 1)
     s.move('prey', run, 14, path).dash(next.to)
   }
@@ -31,9 +31,9 @@ function hunt(s: Script, kind: Kind, path: 'line' | 'hop' | 'flutter', isCaught:
     const show = { x: Math.round(s.edge.x / 2), y: s.edge.y }
     const isLeft = show.x < s.at.x
     s.slide('walk', show, 1.2)
-    const down = { x: isLeft ? s.at.x - wide(kind) : s.at.x + SPRITE, y: s.floor - tall(kind) + 1 }
+    const down = { x: isLeft ? s.at.x - wide(kind) : s.at.x + cat.columns, y: s.floor - tall(kind) + 1 }
     s.cue({ do: 'drop', id: 'prey' }).move('prey', down, 4, 'fall').say('for you!', 24).act('happy', 26)
-    s.move('prey', { x: s.room.columns + 2, y: s.edge.y + CAT_ROWS - 1 }, 14, path).say('?').act('look', 16)
+    s.move('prey', { x: s.room.columns + 2, y: s.edge.y + cat.rows - 1 }, 14, path).say('?').act('look', 16)
   } else {
     s.move('prey', { x: s.random() < 0.5 ? -9 : s.room.columns + 2, y: 0 }, 12, path)
     s.say('...').act('sit', 18)
@@ -157,7 +157,7 @@ export const SCENES = {
   },
   hairball: s => {
     s.say('hck hck').act('hairball', 24)
-    s.put('hair', 'hairball', s.on('hairball', s.at.x + (s.isOnLeft ? SPRITE : -2)))
+    s.put('hair', 'hairball', s.on('hairball', s.at.x + (s.isOnLeft ? cat.columns : -2)))
     s.act('look', 14, s.isOnLeft ? 'right' : 'left').say('not mine')
     s.dash(s.spot())
   },
@@ -254,7 +254,7 @@ export const SCENES = {
   crab: s => {
     const y = s.floor
     s.put('crab', 'crab', { x: s.isOnLeft ? s.room.columns : -11, y })
-    s.move('crab', { x: clamp(s.isOnLeft ? s.at.x + SPRITE : s.at.x - 11, 0, s.room.columns - 11), y }, 34).act('look', 34, s.isOnLeft ? 'right' : 'left')
+    s.move('crab', { x: clamp(s.isOnLeft ? s.at.x + cat.columns : s.at.x - 11, 0, s.room.columns - 11), y }, 34).act('look', 34, s.isOnLeft ? 'right' : 'left')
     s.act('bat', 8).say('YOW!').leap(s.far(), 8, 'shock')
     s.move('crab', { x: -12, y }, 40).act('hiss', 14).act('groom', 16)
   },
@@ -268,21 +268,21 @@ export const SCENES = {
     const isRight = s.isOnLeft
     const y = s.floor
     s.put('dog', 'dog', s.on('dog', isRight ? s.room.columns : -21)).act('look', 6)
-    s.move('dog', s.on('dog', isRight ? s.at.x + SPRITE + 1 : s.at.x - 22), 12).act('look', 12, isRight ? 'right' : 'left')
+    s.move('dog', s.on('dog', isRight ? s.at.x + cat.columns + 1 : s.at.x - 22), 12).act('look', 12, isRight ? 'right' : 'left')
     s.say('WOOF').act('shock', 6, isRight ? 'right' : 'left').say('HISSS', 20).act('hiss', 22, isRight ? 'right' : 'left')
     s.say('yelp!').move('dog', { x: isRight ? s.room.columns + 2 : -22, y: y - 6 }, 14).act('bat', 6, isRight ? 'right' : 'left')
     s.act('happy', 20)
   },
   kitten: s => {
     const way = s.isOnLeft ? 1 : -1
-    const beside = (x: number): Spot => s.on('kitten', x + (way > 0 ? -11 : SPRITE))
+    const beside = (x: number): Spot => s.on('kitten', x + (way > 0 ? -11 : cat.columns))
     s.put('kit', 'kitten', beside(way > 0 ? -8 : s.room.columns)).move('kit', beside(Math.max(12, s.at.x)), 18, 'hop').act('look', 18)
     const to = { x: clamp(s.at.x + way * 26, 12, Math.max(12, s.edge.x - 12)), y: s.at.y }
     s.say('mew').move('kit', beside(to.x), 34, 'hop').slide('walk', to, 1).say(HEART).act('groom', 22).act('roll', 18)
     s.move('kit', { x: way > 0 ? s.room.columns : -12, y: s.floor - 3 }, 26, 'hop').act('happy', 20)
   },
   ghost: s => {
-    const x = s.isOnLeft ? s.at.x + 25 : s.at.x - 12
+    const x = s.isOnLeft ? s.at.x + cat.columns + 3 : s.at.x - 12
     s.put('ghost', 'ghost', { x, y: s.room.rows }).move('ghost', { x, y: Math.max(0, s.at.y) }, 24, 'flutter')
     s.act('look', 24, s.isOnLeft ? 'right' : 'left').say('...who?').act('sit', 14).say('boo').act('shock', 10)
     s.move('ghost', { x: x + 4, y: -8 }, 24, 'flutter').dash(s.far()).act('look', 14)
@@ -290,7 +290,7 @@ export const SCENES = {
   laser: s => {
     s.put('dot', 'laser', { x: s.middle('laser'), y: s.floor }).act('wiggle', 8)
     for (let i = 0; i < 5; i++) {
-      const dot = { x: s.int(0, s.room.columns - 1), y: s.int(CAT_ROWS - 1, s.room.rows - 1) }
+      const dot = { x: s.int(0, s.room.columns - 1), y: s.int(cat.rows - 1, s.room.rows - 1) }
       s.move('dot', dot, 4, 'zip')
       if (i % 2 === 0) s.leap(s.beside(dot.x, 'laser', dot.y).to, 3)
       else s.dash(s.beside(dot.x, 'laser', dot.y).to)
@@ -315,8 +315,8 @@ export const SCENES = {
     const kind = s.pick(['cup', 'vase'] as const)
     const y = clamp(s.at.y, 1, Math.max(1, s.edge.y - 4))
     const x = clamp(s.middle('shelf'), 0, Math.max(0, s.edge.x - 8))
-    const top = y + CAT_ROWS - 1
-    const things = { x: x + SPRITE - 1, y: top - tall(kind) + 1 }
+    const top = y + cat.rows - 1
+    const things = { x: x + cat.columns - 1, y: top - tall(kind) + 1 }
     s.put('shelf', 'shelf', { x: x + 6, y: top + 1 }).put('thing', kind, things)
     s.leap({ x, y }, 5).act('look', 14, 'right').say(s.pick(['hmm', 'don\'t.', 'watch this', 'for science']), 20).act('bat', 6, 'right').act('stare', 14)
     s.move('thing', { x: things.x + 3, y: things.y }, 3).act('bat', 6, 'right')
@@ -326,7 +326,7 @@ export const SCENES = {
   },
   cucumber: s => {
     const y = s.floor
-    s.act('eat', 14).put('cuke', 'cucumber', { x: s.isOnLeft ? s.at.x + SPRITE + 1 : s.at.x - 8, y })
+    s.act('eat', 14).put('cuke', 'cucumber', { x: s.isOnLeft ? s.at.x + cat.columns + 1 : s.at.x - 8, y })
     s.act('groom', 12).say('!!!').act('look', 5, s.isOnLeft ? 'right' : 'left')
     s.leap(s.far(), Math.min(10, s.edge.y + 2), 'shock').act('hiss', 24, s.isOnLeft ? 'right' : 'left').act('groom', 10)
   },
@@ -427,9 +427,9 @@ export const SCENES = {
   },
   spill: s => {
     const y = clamp(s.at.y, 0, Math.max(0, s.edge.y - 3))
-    const x = clamp(s.middle('mug'), SPRITE, Math.max(SPRITE, s.edge.x - 10))
-    const top = y + CAT_ROWS - 1
-    s.put('mug', 'mug', { x, y: top - 1 }).dash({ x: x - SPRITE, y }).say('your coffee?').act('look', 16, 'right')
+    const x = clamp(s.middle('mug'), cat.columns, Math.max(cat.columns, s.edge.x - 10))
+    const top = y + cat.rows - 1
+    s.put('mug', 'mug', { x, y: top - 1 }).dash({ x: x - cat.columns, y }).say('your coffee?').act('look', 16, 'right')
     s.act('blink', 12, 'right').say('was.').move('mug', { x: x + 6, y: top }, 5, 'arc').act('bat', 6, 'right').gone('mug')
     for (let size = 1; size <= 9; size++) {
       for (let row = 0; row < Math.min(6, Math.ceil(size / 1.5)); row++) {
@@ -509,7 +509,7 @@ export const MENACES = [
 ] as const
 export const isConscience = (name: string): boolean => Object.hasOwn(CONSCIENCE, name)
 /** Those that wait to be asked for, or for their moment. */
-const APART = ['launcher', 'greet', 'scolded', 'unleashed']
+const APART = ['launcher', 'greet', 'beg', 'freed', 'scolded', 'unleashed']
 export const isMenace = (name: string): boolean => (MENACES as readonly string[]).includes(name)
 
 /** What it does when the cursor comes near. */
@@ -525,7 +525,7 @@ export const TEASES: Record<string, (s: Script, cursor: Spot) => void> = {
   },
   watch: s => void s.say('?').after('watch', 'look', 30).say(s.pick(['i see you', 'is that a mouse? a MOUSE?', 'you type with that hand?']), 24).after('watch', 'blink', 24),
   scare: (s, cursor) => {
-    s.say('!!!').act('shock', 6, cursor.x < s.at.x + 11 ? 'left' : 'right')
+    s.say('!!!').act('shock', 6, cursor.x < s.at.x + cat.columns / 2 ? 'left' : 'right')
     s.leap({ x: cursor.x < s.edge.x / 2 ? s.edge.x : 0, y: s.at.y }, 5, 'shock')
     s.say('hisss').after('watch', 'hiss', 22)
   },

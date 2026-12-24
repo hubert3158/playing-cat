@@ -1,7 +1,7 @@
 export type Mood = 'busy' | 'waiting' | 'idle'
 /** Over the whole conversation, in a pane at the side, or nowhere. */
 export type Place = 'roam' | 'side' | 'hidden'
-/** The pixel cat, or the first one, drawn in letters. */
+/** The first cat, drawn in letters, or the pixel one. */
 export type Look = 'new' | 'old'
 /** A scene asked for by name; `n` counts them, so the same one can come twice. */
 export type Wish = { n: number; name: string }
