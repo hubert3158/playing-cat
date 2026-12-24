@@ -50,7 +50,7 @@ claude plugin uninstall playing-cat@playing-cat
 - **Throw the ball.** Drag the pink `(◐)` at the bottom right and let go, or click it for a random throw. The cat brings it back.
 - **Move your cursor near it.** It pounces, chases, hangs off it, stares, or panics.
 - **Click it** to pet it.
-- **Do nothing.** Every other thing it does while Claude works is a menace. The mess is only drawn on top, and it clears itself.
+- **Do nothing.** Every other thing it does while Claude works is a menace. The mess is only drawn on top, and it clears itself. Had enough? `/cat behave`.
 
 ## Commands
 
@@ -62,8 +62,12 @@ These work while Claude is busy too.
 | `/cat list` | Lists every trick |
 | `/cat <trick>` | Plays that one now, such as `/cat ufo` |
 | `/cat throw` | Throws the ball |
+| `/cat behave` | No more menaces: it still plays, but leaves your words and the working line alone |
+| `/cat misbehave` | A menace again |
 | `/cat side` | Moves the cat to a pane at the side |
 | `/cat roam` | Lets it loose again |
+
+Whether it is hidden, at the side or behaving is remembered for your next sessions.
 
 **Menaces:** `rampage` `giant` `menace` `spill` `keyboard` `toiletpaper` `pawprints` `hole` `gang` `lies` `thief` `chew` `sitonit`
 

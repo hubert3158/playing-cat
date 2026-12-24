@@ -30,7 +30,6 @@ for (const [i, room] of ROOMS.flatMap(one => Array(PARTS).fill(one) as Room[]).e
         const far = Math.max(Math.abs(sim.cat.x - was.cat.x), Math.abs(sim.cat.y - was.cat.y))
         if (far >= 6) wrong.push(`${name} jumps ${far} at ${ticks} in ${room.columns}`)
         const drawn = pieces(sim, room)
-        if (drawn.length > 700) wrong.push(`${name} draws ${drawn.length}`)
         if (!isWithin(sim, room)) wrong.push(`${name} leaves the room at ${ticks} in ${room.columns}`)
         if (!drawn.some(one => one.ink === 'cat')) wrong.push(`${name} loses the cat`)
         ticks += 1
@@ -127,6 +126,22 @@ test('it wrecks the working line now and then, and always puts it right', () => 
   expect(scars(3, 150).every(mark => mark.left + mark.text.length <= 132)).toBe(true)
 })
 
+test('told to behave it drops the menace it is at and starts no more, unless asked', () => {
+  const room = ROOMS[0] as Room
+  const isBad = (sim: Sim) => (MENACES as readonly string[]).includes(sim.scene)
+  let sim = start(room, 7)
+  while (!isBad(sim) || sim.wreck === 0) sim = step(sim, room, 'busy')
+  const seen = new Set<string>()
+  for (let i = 0; i < 12000; i++) {
+    sim = step(sim, room, 'busy', { isGood: true })
+    seen.add(sim.scene)
+    if (isBad(sim) || sim.wreck !== 0) throw new Error(`${sim.scene} at ${i}`)
+  }
+  expect(seen.size > 20).toBe(true)
+  sim = step(sim, room, 'busy', { isGood: true, wish: { n: 1, name: 'giant' } })
+  expect(sim.scene).toBe('giant')
+})
+
 const CELL = {
   plugin: 'playing-cat',
   component: 'BesidePrompt',
@@ -182,6 +197,26 @@ test('/cat plays a trick, throws the ball, and hides both cat and ball', async (
 
   await $.command.run(run(''))
   expect(await ui.find({ type: 'Client' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('the messiest scenes still draw in a very large window', async ($, on) => {
+  on('session.state', (_, e) => ({ status: e.status }))
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+    return <Text>nothing</Text>
+  })
+  const ui = await $.ui.mount({ ...CELL, surface: 'terminal' })
+  await ui.resize({ columns: 400, rows: 100, in: 'roamer' })
+  await ui.advance(300)
+  await $.command.run(run('rampage'))
+  let most = 0
+  for (let i = 0; i < 120; i++) {
+    await ui.advance(90 * 4)
+    most = Math.max(most, (await ui.findAll({ in: 'roamer', type: 'Text' })).length)
+  }
+  expect(most > 300).toBe(true)
+  expect(await ui.find({ in: 'roamer', type: 'Text', text: /\S/ })).toBeDefined()
   await ui.unmount()
 })
 

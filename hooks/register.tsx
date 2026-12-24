@@ -26,11 +26,16 @@ const cursor = atom({ plugin: 'playing-cat', key: 'cursor' } as const, null as C
 const reach = atom({ plugin: 'playing-cat', key: 'reach' } as const, null as Reach | null)
 const wreck = atom({ plugin: 'playing-cat', key: 'wreck' } as const, 0)
 
+const isGood = atom({ plugin: 'playing-cat', key: 'isGood' } as const, false)
+
 const SAYS: Record<Place, string> = {
   roam: 'Cat is loose. /cat list shows what it can do, /cat hides it.',
   side: 'Cat is in the side pane. /cat roam lets it loose, /cat hides it.',
   hidden: 'Cat hidden. /cat brings it back.',
 }
+const BEHAVES = 'Cat will behave: it still plays, but leaves your words and the working line alone. /cat misbehave undoes it.'
+const MISBEHAVES = 'Cat is a menace again. /cat behave calms it.'
+const NO_ROOM = 'The cat only roams in the fullscreen layout, so you would not see it here. /cat side puts it in a pane.'
 
 // A menace asked for between turns, when there is no working line to go for.
 let owed: string | undefined
@@ -42,6 +47,16 @@ async function seat($: EngineInterface, to: Place): Promise<void> {
   await update($, place, () => to)
   if (to === 'side') await $.ui.open(PANE)
   else await $.ui.close({ id: PANE.id })
+}
+/** For the sessions to come; the cat does as told in this one even if that fails. */
+async function keep($: EngineInterface, key: 'place' | 'isGood', value: Place | boolean): Promise<void> {
+  await $.store.set(key, value).catch(() => undefined)
+}
+async function recall($: EngineInterface): Promise<void> {
+  const [to, good] = await Promise.all([$.store.get('place'), $.store.get('isGood')])
+    .catch(() => [undefined, undefined])
+  if (to === 'roam' || to === 'side' || to === 'hidden') await update($, place, () => to)
+  if (typeof good === 'boolean') await update($, isGood, () => good)
 }
 /** Throws the ball there, or anywhere. */
 async function hurl($: EngineInterface, at?: Hand): Promise<void> {
@@ -55,9 +70,10 @@ export const register: Register = on => {
     await $.command.register({
       name: 'cat',
       description: 'Show or hide the cat, throw its ball, or ask for a trick',
-      argumentHint: '[throw|list|<trick>|roam|side]',
+      argumentHint: '[throw|list|<trick>|behave|misbehave|roam|side]',
       immediate: true,
     })
+    await recall($)
     void seat($, await read($, place))
 
     return next(e)
@@ -66,7 +82,16 @@ export const register: Register = on => {
   on('command.run', { command: 'cat' }, async ($, e) => {
     const asked = e.args.trim().toLowerCase()
     if (asked === 'list') return { text: `/cat throw, or /cat and one of: ${NAMES.join(', ')}` }
+    if (asked === 'behave' || asked === 'misbehave') {
+      const good = asked === 'behave'
+      if (good) owed = undefined
+      await update($, isGood, () => good)
+      await keep($, 'isGood', good)
+      return { text: good ? BEHAVES : MISBEHAVES }
+    }
+    const isSeen = e.presentation.isFullscreen || (await $.session.surfaces()).includes('desktop')
     if (asked === 'throw' || isScene(asked)) {
+      if (!isSeen) return { text: NO_ROOM }
       if ((await read($, place)) !== 'roam') await seat($, 'roam')
       if (asked === 'throw') await hurl($)
       else await update($, wish, was => ({ n: was.n + 1, name: asked }))
@@ -82,13 +107,17 @@ export const register: Register = on => {
     const now = await read($, place)
     const to: Place = asked !== '' ? asked : now === 'hidden' ? 'roam' : 'hidden'
     await seat($, to)
+    await keep($, 'place', to)
 
-    return { text: SAYS[to] }
+    return { text: to === 'roam' && !isSeen ? NO_ROOM : SAYS[to] }
   })
 
   // The person closed the pane by its mark.
   on('ui.close', { id: PANE.id }, async ($, e, next) => {
-    if (e.origin.kind === 'person') await update($, place, () => 'hidden')
+    if (e.origin.kind === 'person') {
+      await update($, place, () => 'hidden')
+      await keep($, 'place', 'hidden')
+    }
 
     return next(e)
   })
@@ -167,7 +196,9 @@ export const register: Register = on => {
               hand: await read($, hand),
               cursor: await read($, cursor),
               word,
+              isGood: await read($, isGood),
               isOnLine: true,
+              isFelt: near !== null,
               inset: SPINNER_INSET,
             }}
             width={columns}
@@ -233,7 +264,9 @@ export const register: Register = on => {
                 hand: await read($, hand),
                 cursor: await read($, cursor),
                 word: '',
+                isGood: await read($, isGood),
                 isOnLine: false,
+                isFelt: near !== null,
                 inset: CORNER_INSET,
               }}
               width={floatColumns}

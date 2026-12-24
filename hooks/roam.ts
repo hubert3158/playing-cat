@@ -3,7 +3,7 @@ import { art, tall, wide } from './cast'
 import type { Ink, Kind } from './cast'
 import { pose } from './poses'
 import type { Act } from './poses'
-import { MENACES, NAMES, SCENES, TEASES, fetch, isScene, petted } from './scenes'
+import { MENACES, NAMES, SCENES, TEASES, fetch, isMenace, isScene, petted } from './scenes'
 import { SPRITE, mirror } from './scene'
 import { CAT_ROWS, Script, clamp, limits } from './script'
 import type { Cue, Path, Room, Spot, Step } from './script'
@@ -29,6 +29,8 @@ export type Asks = {
   cursor?: (Spot & { clicks: number }) | undefined
   /** What the working line says. */
   word?: string | undefined
+  /** Told to behave: no menace but one asked for by name. */
+  isGood?: boolean | undefined
 }
 export type Sim = {
   tick: number
@@ -49,6 +51,7 @@ export type Sim = {
   /** Scenes begun, to tell when the next one goes for the working line. */
   played: number
   isTeasing: boolean
+  isGood: boolean
   /** Ticks it still leaves the cursor alone, so that words by it can be selected. */
   calm: number
   cursor: Spot
@@ -60,6 +63,9 @@ export type Sim = {
 /** One run of the picture; `isSolid` hides the words under it. */
 export type Piece = Spot & { text: string; ink: Ink; isSolid: boolean }
 
+// The engine takes the cat away for good once one drawing passes 100,000
+// characters, some 550 pieces, and a wide window has room for far more marks.
+const MOST_PIECES = 400
 const CALM_TICKS = 60
 const MENACE_EVERY = 2
 const NAP: Step = { act: 'nap', ticks: Infinity }
@@ -78,7 +84,7 @@ export function start(room: Room, seed: number, asks: Asks = {}): Sim {
     tick: 0, seed, cat, isLeftward: false, now: NAP, t: 0, from: cat, queue: [],
     mode: 'home', bag: [], scene: 'nap',
     seen: { wish: asks.wish?.n ?? 0, toss: asks.toss?.n ?? 0, clicks: 0 },
-    played: seed % (MENACE_EVERY * MENACES.length), isTeasing: false, calm: 0, cursor: cat, wreck: 0,
+    played: seed % (MENACE_EVERY * MENACES.length), isTeasing: false, isGood: asks.isGood === true, calm: 0, cursor: cat, wreck: 0,
     cast: [actor('ball', 'ball', { x: Math.max(0, cat.x - 2), y: Math.max(0, room.rows - 1) })],
     say: undefined, dust: [],
   }
@@ -143,6 +149,7 @@ export function step(was: Sim, room: Room, mood: Mood, asks: Asks = {}): Sim {
       ? { ...was.say, left: was.say.left - 1 }
       : undefined,
     calm: Math.max(0, was.calm - 1),
+    isGood: asks.isGood === true,
     cursor: asks.cursor === undefined ? was.cursor : { x: asks.cursor.x, y: asks.cursor.y },
     dust: was.dust.map(puff => ({ ...puff, age: puff.age + 1 })).filter(puff => puff.age < 7),
   }
@@ -209,6 +216,10 @@ export function step(was: Sim, room: Room, mood: Mood, asks: Asks = {}): Sim {
     sim.isTeasing = true
     sim.mode = isPlaying ? 'play' : 'solo'
     isDone = true
+  } else if (sim.isGood && !was.isGood && isMenace(sim.scene)) {
+    clear()
+    sim.queue = []
+    isDone = true
   } else if (isPlaying && sim.mode !== 'play') {
     if (sim.mode === 'home') {
       sim.queue = [{ act: 'stretch', ticks: 10 }]
@@ -261,13 +272,13 @@ export function step(was: Sim, room: Room, mood: Mood, asks: Asks = {}): Sim {
       sim.isTeasing = false
       sim.played += sim.mode === 'play' ? 1 : 0
       if (sim.mode !== 'play') goHome()
-      else if (sim.played % MENACE_EVERY === 0) {
+      else if (sim.played % MENACE_EVERY === 0 && !sim.isGood) {
         perform(MENACES[(sim.played / MENACE_EVERY) % MENACES.length] ?? 'menace')
       } else {
         if (sim.bag.length === 0) {
           // Shuffled, the last played kept from coming first.
           const bag: string[] = NAMES.filter(name =>
-            name !== sim.scene && !(MENACES as readonly string[]).includes(name))
+            name !== sim.scene && !isMenace(name))
           for (let i = bag.length - 1; i > 0; i--) {
             const j = Math.floor(random() * (i + 1))
             const held = bag[i] as string
@@ -402,10 +413,11 @@ export function pieces(sim: Sim, room: Room, hand?: { right: number; up: number 
     drawn.push({ ...landing(hand, room), text: '◐', ink: 'ball', isSolid: false })
   }
 
-  // What stands half out of the room shows the half that is in it.
+  // What stands half out of the room shows the half that is in it. Past the
+  // limit the oldest marks go first; the cat is drawn after them all.
   return drawn.flatMap((one): Piece[] => {
     if (one.y < 0 || one.y >= room.rows) return []
     const text = [...one.text].slice(Math.max(0, -one.x), Math.max(0, room.columns - one.x)).join('')
     return text.trim() === '' ? [] : [{ ...one, x: Math.max(0, one.x), text }]
-  })
+  }).slice(-MOST_PIECES)
 }

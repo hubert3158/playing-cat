@@ -6,6 +6,8 @@ const TICK_MS = 90
 
 let at: Reach = { x: 0, y: 0, columns: 0, rows: 0 }
 let room = { columns: 0, rows: 0 }
+// This comes and goes with the cat's interest, and the cat counts on from the last.
+let clicks = 0
 
 /** Bare cells around the cat that tell when the cursor is over them. */
 const Sense: ClientModule<{ at: Reach; room: { columns: number; rows: number } }, true> = (props, surface) => {
@@ -13,7 +15,6 @@ const Sense: ClientModule<{ at: Reach; room: { columns: number; rows: number } }
   room = props.room
   if (surface.state === undefined) {
     let cursor: { right: number; up: number } | null = null
-    let clicks = 0
     let isNews = false
     surface.setState(true)
     surface.onPointer(event => {

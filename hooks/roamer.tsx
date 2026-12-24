@@ -12,14 +12,17 @@ type Props = {
   hand: Hand | null
   cursor: Cursor | null
   word: string
+  isGood: boolean
   /** Hung from the line that says Claude is working, not from the corner. */
   isOnLine: boolean
+  /** Whether the place where it notices the cursor is still there. */
+  isFelt: boolean
   /** How far this region stands in from the window's right edge and its foot. */
   inset: { right: number; up: number }
 }
 const PLAIN_FILL = '#262626'
 const TICK_MS = 90
-const REST_EVERY = 6
+const KEPT_ROOMS = 4
 // A new region costs a redraw of the line it hangs from.
 const POST_EVERY = 4
 
@@ -29,7 +32,7 @@ let room: Room = { columns: 0, rows: 0 }
 // The line this hangs from comes and goes within a turn: go on from where it was.
 const kept = new Map<string, Sim>()
 // Asked for and played already, in whichever room.
-let done = { wish: 0, toss: 0 }
+let done = { wish: 0, toss: 0, clicks: 0 }
 
 const seat = (from: { right: number; up: number }, by: Props['inset']): Hand => ({
   right: from.right - by.right,
@@ -40,6 +43,7 @@ const heard = (from: Props, inside: Room): Asks => ({
   wish: from.wish,
   toss: { n: from.toss.n, ...seat(from.toss, from.inset) },
   word: from.word,
+  isGood: from.isGood,
   cursor: from.cursor === null ? undefined : {
     x: inside.columns - 1 - from.cursor.right,
     y: inside.rows - 1 - from.cursor.up,
@@ -58,6 +62,7 @@ const Roamer: ClientModule<Props, Sim> = (props, surface) => {
   if (surface.state === undefined) {
     let sim: Sim | undefined
     let told: { reach: Reach | null; wreck: number } | undefined
+    let shown = ''
     const seed = 1 + Math.floor(Math.random() * 2147483645)
     surface.setState(start(room, seed, asks))
     surface.every(TICK_MS, () => {
@@ -70,16 +75,24 @@ const Roamer: ClientModule<Props, Sim> = (props, surface) => {
       }
       const isStill = now.mood !== 'busy' && isAsleep(sim)
       sim = surface.isMotionReduced ? start(room, seed, asked) : step(sim, room, now.mood, asked)
+      kept.delete(key)
       kept.set(key, sim)
-      done = { wish: sim.seen.wish, toss: sim.seen.toss }
+      for (const old of kept.keys()) if (kept.size > KEPT_ROOMS) kept.delete(old)
+      done = sim.seen
       const tell = { reach: surface.isMotionReduced ? null : reach(sim, room), wreck: sim.wreck }
       const isWrecking = told?.wreck !== tell.wreck
       if (told === undefined || isWrecking
-        || (sim.tick % POST_EVERY === 0 && !isNear(told.reach, tell.reach))) {
+        || (sim.tick % POST_EVERY === 0
+          && (!isNear(told.reach, tell.reach) || (tell.reach !== null && !now.isFelt)))) {
         told = tell
         surface.post({ kind: 'cat', isOnLine: now.isOnLine, ...tell })
       }
-      if (!isStill || !isAsleep(sim) || sim.tick % REST_EVERY === 0) surface.setState(sim)
+      // Asleep with nobody looking, it need not breathe.
+      if (isStill && isAsleep(sim) && !surface.isWindowFocused) return
+      const picture = JSON.stringify(pieces(sim, room))
+      if (picture === shown) return
+      shown = picture
+      surface.setState(sim)
     })
   }
 

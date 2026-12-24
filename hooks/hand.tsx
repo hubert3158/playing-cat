@@ -11,19 +11,23 @@ const Hand: ClientModule<Record<string, never>, State> = (_props, surface) => {
     let isHeld = false
     let trail: Point[] = []
     let clock = 0
+    let stop: (() => void) | undefined
     surface.setState({ isHeld: false, isOver: false })
-    surface.every(30, () => {
-      clock += 1
-    })
     surface.onPointer(event => {
       if (event.type === 'down') {
         isHeld = true
+        stop?.()
+        stop = surface.every(30, () => {
+          clock += 1
+        })
         trail = [{ x: event.x, y: event.y, at: clock }]
       } else if (event.type === 'move' && isHeld) {
         trail = [...trail, { x: event.x, y: event.y, at: clock }].slice(-4)
         surface.post({ kind: 'hold', x: event.x, y: event.y })
       } else if (event.type === 'up' && isHeld) {
         isHeld = false
+        stop?.()
+        stop = undefined
         // A flick carries on the way the hand was going.
         const first = trail[0] ?? { x: event.x, y: event.y, at: clock }
         const isFlick = clock - first.at < 8

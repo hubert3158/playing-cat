@@ -23,6 +23,7 @@ declare module 'claude-code' {
       cursor: Cursor | null
       reach: Reach | null
       wreck: number
+      isGood: boolean
     }
   }
 }
