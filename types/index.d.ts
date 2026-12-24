@@ -1,6 +1,8 @@
 export type Mood = 'busy' | 'waiting' | 'idle'
 /** Over the whole conversation, in a pane at the side, or nowhere. */
 export type Place = 'roam' | 'side' | 'hidden'
+/** The pixel cat, or the first one, drawn in letters. */
+export type Look = 'new' | 'old'
 /** A scene asked for by name; `n` counts them, so the same one can come twice. */
 export type Wish = { n: number; name: string }
 /** A ball thrown by the person: cells in from the window's right and up from its foot. */
@@ -12,11 +14,15 @@ export type Cursor = { right: number; up: number; clicks: number }
 /** Cells of the cat's room in which it notices the cursor. */
 export type Reach = { x: number; y: number; columns: number; rows: number }
 
+/** Counts and the clock; nothing you or Claude wrote. */
+export type Past = { visits: number; crimes: number; pets: number; throws: number; hoursAway: number; hour: number; day: number }
+
 declare module 'claude-code' {
   interface PluginState {
     'playing-cat': {
       mood: Mood
       place: Place
+      look: Look
       wish: Wish
       toss: Throw
       hand: Hand | null
@@ -24,6 +30,8 @@ declare module 'claude-code' {
       reach: Reach | null
       wreck: number
       isGood: boolean
+      past: Past
+      isHere: boolean
     }
   }
 }

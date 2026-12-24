@@ -1,7 +1,8 @@
 import type { Kind } from './cast'
 import { tall, wide } from './cast'
+import type { Wear } from './body'
+import { CAT_ROWS, SPRITE } from './poses'
 import type { Act } from './poses'
-import { SPRITE } from './scene'
 
 export type Room = { columns: number; rows: number }
 export type Spot = { x: number; y: number }
@@ -12,6 +13,8 @@ export type Cue =
   | { do: 'move'; id: string; to: Spot; ticks: number; path: Path }
   | { do: 'hold' | 'drop' | 'gone'; id: string }
   | { do: 'say'; text: string; ticks: number }
+  /** Puts something on its head, or takes it off. */
+  | { do: 'wear'; wear: Wear | undefined }
   /** Damage to the line that says Claude is working: 0 is whole. */
   | { do: 'wreck'; stage: number }
 export type Step = {
@@ -25,7 +28,7 @@ export type Step = {
   cues?: Cue[]
 }
 
-export const CAT_ROWS = 5
+export { CAT_ROWS }
 const RUN_SPEED = 2.5
 const SKID = 9
 
@@ -36,16 +39,43 @@ export const limits = (room: Room): Spot => ({
   y: Math.max(0, room.rows - CAT_ROWS),
 })
 
+export const block = (lines: readonly string[]): string => {
+  const width = Math.max(...lines.map(line => [...line].length))
+  return lines.map(line => ` ${line.padEnd(width)} `).join('\n')
+}
+
+/** What it knows about you and itself: nothing you wrote, only counts and the clock. */
+export type Facts = {
+  /** Of the day, 0 to 23, and of the week, Sunday 0. */
+  hour: number
+  day: number
+  /** Sessions it has lived through, this one too, and hours since the last. */
+  visits: number
+  hoursAway: number
+  /** Over all of them. */
+  crimes: number
+  pets: number
+  throws: number
+  /** Minutes Claude has been at this turn. */
+  minutes: number
+}
+export const NO_FACTS: Facts = {
+  hour: 12, day: 3, visits: 1, hoursAway: 0, crimes: 0, pets: 0, throws: 0, minutes: 0,
+}
+
 /** Writes a scene as steps, keeping track of where the cat will be. */
 export class Script {
   readonly steps: Step[] = []
   readonly edge: Spot
+  /** The same scene came just before. */
+  isAgain = false
   private waiting: Cue[] = []
 
   constructor(
     readonly room: Room,
     public at: Spot,
     readonly random: () => number,
+    readonly facts: Facts = NO_FACTS,
   ) {
     this.edge = limits(room)
   }
@@ -130,6 +160,19 @@ export class Script {
   say(text: string, ticks = 16): this {
     return this.cue({ do: 'say', text, ticks })
   }
+  /** Says it for as long as it takes to read, in that pose; one of them, if there are several. */
+  talk(text: string | readonly string[], act: Act = 'sit', face?: 'left' | 'right'): this {
+    const line = typeof text === 'string' ? text : this.pick(text)
+    const ticks = clamp(Math.round(15 + line.length * 0.8), 20, 48)
+    return this.say(line, ticks).act(act, ticks + 3, face)
+  }
+  wear(wear?: Wear): this {
+    return this.cue({ do: 'wear', wear })
+  }
+  /** A card of several lines, all as wide as the widest. */
+  card(id: string, kind: Kind, lines: readonly string[], at: Spot): this {
+    return this.mark(id, kind, block(lines), at)
+  }
 
   private push(step: Step): this {
     this.steps.push(this.waiting.length > 0 ? { ...step, cues: this.waiting } : step)
@@ -157,10 +200,10 @@ export class Script {
     return this.push({ act: 'skid', ticks: 8, to })
   }
   leap(to: Spot, lift = 5, act: Act = 'leap'): this {
-    const ticks = Math.ceil(
-      Math.max(10, Math.abs(to.x - this.at.x) / 3, Math.abs(to.y - this.at.y) / 1.5),
-    )
-    return this.push({ act, ticks, to, lift })
+    return this.push({ act, ticks: this.leapTicks(to), to, lift })
+  }
+  leapTicks(to: Spot): number {
+    return Math.ceil(Math.max(10, Math.abs(to.x - this.at.x) / 3, Math.abs(to.y - this.at.y) / 1.5))
   }
   /** Ticks since step `from`, for timing what else moves meanwhile. */
   since(from: number): number {

@@ -1,13 +1,14 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Cursor, Hand, Mood, Place, Reach, Throw, Wish } from '../types'
-import { CAPTION } from './scene'
+import type { Cursor, Hand, Look, Mood, Past, Place, Reach, Throw, Wish } from '../types'
+import { NAMES as OLD_NAMES, isScene as isOldScene } from './classic/scenes'
 import { NAMES, isMenace, isScene } from './scenes'
 import { scars, wrecked } from './wreck'
 
 const NAME = 'playing-cat'
-const PANE = { id: NAME, title: 'Cat', columns: 36, rows: 11 }
+const PANE = { id: NAME, title: 'Cat', columns: 44, rows: 14 }
+const PANE_ROWS = 12
 // Room the prompt and its footer take, with the scrollbar's column.
 const MARGIN = { columns: 3, rows: 7 }
 // The ball's cell beside the prompt, and how far each picture stands in from the
@@ -19,6 +20,7 @@ const CORNER_INSET = { right: 0, up: 5 }
 
 const mood = atom({ plugin: 'playing-cat', key: 'mood' } as const, 'idle' as Mood)
 const place = atom({ plugin: 'playing-cat', key: 'place' } as const, 'roam' as Place)
+const look = atom({ plugin: 'playing-cat', key: 'look' } as const, 'new' as Look)
 const wish = atom({ plugin: 'playing-cat', key: 'wish' } as const, { n: 0, name: '' } as Wish)
 const toss = atom({ plugin: 'playing-cat', key: 'toss' } as const, { n: 0, right: 0, up: 0 } as Throw)
 const hand = atom({ plugin: 'playing-cat', key: 'hand' } as const, null as Hand | null)
@@ -26,7 +28,21 @@ const cursor = atom({ plugin: 'playing-cat', key: 'cursor' } as const, null as C
 const reach = atom({ plugin: 'playing-cat', key: 'reach' } as const, null as Reach | null)
 const wreck = atom({ plugin: 'playing-cat', key: 'wreck' } as const, 0)
 
+const isHere = atom({ plugin: 'playing-cat', key: 'isHere' } as const, false)
+const past = atom({ plugin: 'playing-cat', key: 'past' } as const, {
+  visits: 1, crimes: 0, pets: 0, throws: 0, hoursAway: 0, hour: 12, day: 3,
+} as Past)
 const isGood = atom({ plugin: 'playing-cat', key: 'isGood' } as const, false)
+
+const CAPTION: Record<Mood, string> = {
+  busy: 'Claude is working', waiting: 'Waiting for you', idle: 'Nap time',
+}
+// Smaller than this and the cat has no room to turn round in.
+const LEAST = { new: { columns: 30, rows: 10 }, old: { columns: 20, rows: 6 } }
+const LOOKS: Record<Look, string> = {
+  new: 'The new cat is here, pixels and all. /cat old brings the old one back.',
+  old: 'The old cat is back, letters and all. /cat new brings the new one back.',
+}
 
 const SAYS: Record<Place, string> = {
   roam: 'Cat is loose. /cat list shows what it can do, /cat hides it.',
@@ -42,6 +58,9 @@ let owed: string | undefined
 // Whether that line is up. The session's state will not tell: a slash command run
 // between turns counts as busy too.
 let isLineUp = false
+// What this session adds to the record, and how much of it is written down.
+const tally = { crimes: 0, pets: 0, throws: 0 }
+let written = { ...tally }
 
 async function seat($: EngineInterface, to: Place): Promise<void> {
   await update($, place, () => to)
@@ -49,20 +68,52 @@ async function seat($: EngineInterface, to: Place): Promise<void> {
   else await $.ui.close({ id: PANE.id })
 }
 /** For the sessions to come; the cat does as told in this one even if that fails. */
-async function keep($: EngineInterface, key: 'place' | 'isGood', value: Place | boolean): Promise<void> {
+async function keep($: EngineInterface, key: 'place' | 'isGood' | 'look', value: Place | Look | boolean): Promise<void> {
   await $.store.set(key, value).catch(() => undefined)
 }
 async function recall($: EngineInterface): Promise<void> {
-  const [to, good] = await Promise.all([$.store.get('place'), $.store.get('isGood')])
-    .catch(() => [undefined, undefined])
+  const [to, good, one] = await Promise.all([$.store.get('place'), $.store.get('isGood'), $.store.get('look')])
+    .catch(() => [undefined, undefined, undefined])
+  if (one === 'new' || one === 'old') await update($, look, () => one)
   if (to === 'roam' || to === 'side' || to === 'hidden') await update($, place, () => to)
   if (typeof good === 'boolean') await update($, isGood, () => good)
+}
+const count = (value: unknown): number => (typeof value === 'number' && value >= 0 ? value : 0)
+const clock = (): { hour: number; day: number } => {
+  const now = new Date()
+  return { hour: now.getHours(), day: now.getDay() }
+}
+/** Adds one to the visits and learns how the last ones went. */
+async function arrive($: EngineInterface): Promise<void> {
+  const [visits, crimes, pets, throws, last] = (await Promise.all(
+    ['visits', 'crimes', 'pets', 'throws', 'last'].map(key => $.store.get(key)),
+  ).catch(() => [])).map(count)
+  const now = Date.now()
+  await update($, past, () => ({
+    visits: (visits ?? 0) + 1, crimes: crimes ?? 0, pets: pets ?? 0, throws: throws ?? 0,
+    hoursAway: last === undefined || last === 0 ? 0 : Math.floor(Math.max(0, now - last) / 3600000),
+    ...clock(),
+  }))
+  await $.store.set('visits', (visits ?? 0) + 1).catch(() => undefined)
+  await $.store.set('last', now).catch(() => undefined)
+}
+/** Other sessions keep the same record, so only what is new here is added to it. */
+async function remember($: EngineInterface): Promise<void> {
+  for (const key of ['crimes', 'pets', 'throws'] as const) {
+    const fresh = tally[key] - written[key]
+    if (fresh <= 0) continue
+    written = { ...written, [key]: tally[key] }
+    await $.store.set(key, count(await $.store.get(key).catch(() => 0)) + fresh).catch(() => undefined)
+  }
+  await $.store.set('last', Date.now()).catch(() => undefined)
 }
 /** Throws the ball there, or anywhere. */
 async function hurl($: EngineInterface, at?: Hand): Promise<void> {
   const to = at ?? { right: 5 + Math.random() * 90, up: 6 + Math.random() * 22 }
   await update($, hand, () => null)
   await update($, toss, was => ({ n: was.n + 1, ...to }))
+  await update($, past, was => ({ ...was, throws: was.throws + 1 }))
+  tally.throws += 1
 }
 
 export const register: Register = on => {
@@ -70,10 +121,14 @@ export const register: Register = on => {
     await $.command.register({
       name: 'cat',
       description: 'Show or hide the cat, throw its ball, or ask for a trick',
-      argumentHint: '[throw|list|<trick>|behave|misbehave|roam|side]',
+      argumentHint: '[throw|list|<trick>|behave|misbehave|old|new|roam|side]',
       immediate: true,
     })
     await recall($)
+    if (!(await read($, isHere))) {
+      await update($, isHere, () => true)
+      await arrive($)
+    }
     void seat($, await read($, place))
 
     return next(e)
@@ -81,7 +136,18 @@ export const register: Register = on => {
 
   on('command.run', { command: 'cat' }, async ($, e) => {
     const asked = e.args.trim().toLowerCase()
-    if (asked === 'list') return { text: `/cat throw, or /cat and one of: ${NAMES.join(', ')}` }
+    const cat = await read($, look)
+    if (asked === 'list') return { text: `/cat throw, or /cat and one of: ${(cat === 'old' ? OLD_NAMES : NAMES).join(', ')}` }
+    if (asked === 'old' || asked === 'new') {
+      // What the other was in the middle of stays with it.
+      owed = undefined
+      await update($, reach, () => null)
+      await update($, cursor, () => null)
+      await update($, wreck, () => 0)
+      await update($, look, () => asked)
+      await keep($, 'look', asked)
+      return { text: LOOKS[asked] }
+    }
     if (asked === 'behave' || asked === 'misbehave') {
       const good = asked === 'behave'
       if (good) owed = undefined
@@ -90,6 +156,9 @@ export const register: Register = on => {
       return { text: good ? BEHAVES : MISBEHAVES }
     }
     const isSeen = e.presentation.isFullscreen || (await $.session.surfaces()).includes('desktop')
+    if (cat === 'old' && isScene(asked) && !isOldScene(asked)) {
+      return { text: `Only the new cat does "${asked}". /cat new brings it back.` }
+    }
     if (asked === 'throw' || isScene(asked)) {
       if (!isSeen) return { text: NO_ROOM }
       if ((await read($, place)) !== 'roam') await seat($, 'roam')
@@ -124,7 +193,11 @@ export const register: Register = on => {
 
   on('session.state', async ($, e, next) => {
     await update($, mood, () => e.status)
-    if (e.status === 'idle') isLineUp = false
+    if (e.status === 'idle') {
+      isLineUp = false
+      void remember($)
+    }
+    await update($, past, was => ({ ...was, ...clock() }))
     // Its picture may go before it has put things right.
     await update($, wreck, () => 0)
     await update($, reach, () => null)
@@ -134,8 +207,10 @@ export const register: Register = on => {
   })
 
   on('ui.message', async ($, e, next) => {
-    if (e.element === 'roamer') {
-      const told = e.data as { reach: Reach | null; wreck: number; isOnLine: boolean }
+    if (e.element === 'roamer' || e.element === 'classic') {
+      const told = e.data as { reach: Reach | null; wreck: number; isOnLine: boolean; crimes: number; pets: number }
+      tally.crimes = Math.max(tally.crimes, count(told.crimes))
+      tally.pets = Math.max(tally.pets, count(told.pets))
       isLineUp = told.isOnLine
       if (isLineUp && owed !== undefined) {
         const name = owed
@@ -174,7 +249,8 @@ export const register: Register = on => {
     const { Box, Client } = $.ui.resolve(e)
     const columns = (e.viewport.columns ?? 80) - MARGIN.columns
     const rows = (e.viewport.rows ?? 24) - MARGIN.rows
-    if (columns < 20 || rows < 6) return next(e)
+    const cat = await read($, look)
+    if (columns < LEAST[cat].columns || rows < LEAST[cat].rows) return next(e)
 
     // A message in the word's place says something the person has to know.
     const { word, message } = e.props
@@ -182,28 +258,27 @@ export const register: Register = on => {
     const line = damage === 0 ? e : { ...e, props: { ...e.props, word: wrecked(word, damage) } }
     const near = await read($, reach)
 
+    const props = {
+      mood: 'busy',
+      wish: await read($, wish),
+      toss: await read($, toss),
+      hand: await read($, hand),
+      cursor: await read($, cursor),
+      word,
+      isGood: await read($, isGood),
+      facts: { ...(await read($, past)), minutes: 0 },
+      isOnLine: true,
+      isFelt: near !== null,
+      inset: SPINNER_INSET,
+    }
+
     return (
       <Box flexDirection="column">
         {await next(line)}
         <Box position="absolute" left={0} bottom={0} width={columns} height={rows}>
-          <Client
-            key="roamer"
-            module="./roamer.tsx"
-            props={{
-              mood: 'busy',
-              wish: await read($, wish),
-              toss: await read($, toss),
-              hand: await read($, hand),
-              cursor: await read($, cursor),
-              word,
-              isGood: await read($, isGood),
-              isOnLine: true,
-              isFelt: near !== null,
-              inset: SPINNER_INSET,
-            }}
-            width={columns}
-            height={rows}
-          />
+          {cat === 'old'
+            ? <Client key="classic" module="./classic/roamer.tsx" props={props} width={columns} height={rows} />
+            : <Client key="roamer" module="./roamer.tsx" props={props} width={columns} height={rows} />}
           {near !== null && near.x + near.columns <= columns && near.y + near.rows <= rows && (
             <Box position="absolute" left={near.x} top={near.y} width={near.columns} height={near.rows}>
               <Client
@@ -245,33 +320,33 @@ export const register: Register = on => {
     if ((await read($, place)) !== 'roam' || e.props.maxColumns < HAND_COLUMNS) return next(e)
     const { Box, Client } = $.ui.resolve(e)
     const { floatColumns, floatRows } = e.props
+    const cat = await read($, look)
     const near = await read($, reach)
     const isNapping =
-      (e.surface === 'desktop' || !e.props.isWorking) && floatColumns >= 20 && floatRows >= 6
+      (e.surface === 'desktop' || !e.props.isWorking) && floatColumns >= LEAST[cat].columns && floatRows >= LEAST[cat].rows
+
+    const props = {
+      mood: await read($, mood),
+      wish: await read($, wish),
+      toss: await read($, toss),
+      hand: await read($, hand),
+      cursor: await read($, cursor),
+      word: '',
+      isGood: await read($, isGood),
+      facts: { ...(await read($, past)), minutes: 0 },
+      isOnLine: false,
+      isFelt: near !== null,
+      inset: CORNER_INSET,
+    }
 
     return (
       <Box width={HAND_COLUMNS} height={1}>
         <Client key="hand" module="./hand.tsx" props={{}} width={HAND_COLUMNS} height={1} />
         {isNapping && (
           <Box position="absolute" anchor="above" right={0} width={floatColumns} height={floatRows}>
-            <Client
-              key="roamer"
-              module="./roamer.tsx"
-              props={{
-                mood: await read($, mood),
-                wish: await read($, wish),
-                toss: await read($, toss),
-                hand: await read($, hand),
-                cursor: await read($, cursor),
-                word: '',
-                isGood: await read($, isGood),
-                isOnLine: false,
-                isFelt: near !== null,
-                inset: CORNER_INSET,
-              }}
-              width={floatColumns}
-              height={floatRows}
-            />
+            {cat === 'old'
+              ? <Client key="classic" module="./classic/roamer.tsx" props={props} width={floatColumns} height={floatRows} />
+              : <Client key="roamer" module="./roamer.tsx" props={props} width={floatColumns} height={floatRows} />}
             {near !== null && near.x + near.columns <= floatColumns && near.y + near.rows <= floatRows && (
               <Box position="absolute" left={near.x} top={near.y} width={near.columns} height={near.rows}>
                 <Client
@@ -292,11 +367,29 @@ export const register: Register = on => {
   on('ui.render', { component: 'Pane', requestId: PANE.id }, async ($, e) => {
     const now = await read($, mood)
     if (e.surface === 'terminal' || e.surface === 'desktop') {
-      const { Box, Client } = $.ui.resolve(e)
+      const { Box, Client, Text } = $.ui.resolve(e)
+      if ((await read($, look)) === 'old') {
+        return (
+          <Box flexDirection="column" width={e.props.bodyColumns}>
+            <Client key="classic" module="./classic/cat.tsx" props={{ mood: now }} width="100%" />
+          </Box>
+        )
+      }
 
       return (
         <Box flexDirection="column" width={e.props.bodyColumns}>
-          <Client key="cat" module="./cat.tsx" props={{ mood: now }} width="100%" />
+          <Client
+            key="cat"
+            module="./roamer.tsx"
+            props={{
+              mood: now, wish: await read($, wish), toss: await read($, toss), hand: null, cursor: null,
+              word: '', isGood: await read($, isGood), facts: { ...(await read($, past)), minutes: 0 },
+              isOnLine: false, isFelt: true, inset: CORNER_INSET,
+            }}
+            width="100%"
+            height={PANE_ROWS}
+          />
+          <Text dimColor>{CAPTION[now]}</Text>
         </Box>
       )
     }

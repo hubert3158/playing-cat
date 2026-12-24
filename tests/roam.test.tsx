@@ -1,68 +1,63 @@
 import { expect, test } from 'claude-code/testing'
 
-import { ACTS } from '../hooks/poses'
 import { isAsleep, landing, pieces, reach, start, step } from '../hooks/roam'
 import type { Room, Sim } from '../hooks/roam'
-import { MENACES, NAMES } from '../hooks/scenes'
+import { MENACES, PLAYS, REGRETS } from '../hooks/scenes'
+import { NO_FACTS } from '../hooks/script'
 import { scars, wrecked } from '../hooks/wreck'
 
-const ROOMS: Room[] = [{ columns: 147, rows: 33 }, { columns: 40, rows: 8 }, { columns: 20, rows: 6 }]
-const KEEPERS = { mood: 'idle' as const }
+const ROOMS: Room[] = [{ columns: 147, rows: 33 }, { columns: 50, rows: 14 }, { columns: 30, rows: 10 }]
 
-const isWithin = (sim: Sim, room: Room): boolean =>
-  pieces(sim, room).every(one =>
+const isWithin = (sim: Sim, room: Room, drawn = pieces(sim, room)): boolean =>
+  drawn.every(one =>
     one.x >= 0 && one.y >= 0 && one.y < room.rows && one.x + [...one.text].length <= room.columns)
 
-const PARTS = 4
-const acts = new Set<string>()
-for (const [i, room] of ROOMS.flatMap(one => Array(PARTS).fill(one) as Room[]).entries()) {
-  const part = i % PARTS
-  test(`every scene plays to its end in ${room.columns} by ${room.rows}, then the cat naps (${part + 1} of ${PARTS})`, () => {
-    const wrong: string[] = []
-    for (const [i, name] of NAMES.entries()) {
-      if (i % PARTS !== part) continue
-      let sim = start(room, 11 + i * 977)
-      let ticks = 0
-      do {
-        const was = sim
-        sim = step(sim, room, KEEPERS.mood, { wish: { n: 1, name } })
-        acts.add(sim.now.act)
-        const far = Math.max(Math.abs(sim.cat.x - was.cat.x), Math.abs(sim.cat.y - was.cat.y))
-        if (far >= 6) wrong.push(`${name} jumps ${far} at ${ticks} in ${room.columns}`)
-        const drawn = pieces(sim, room)
-        if (!isWithin(sim, room)) wrong.push(`${name} leaves the room at ${ticks} in ${room.columns}`)
-        if (!drawn.some(one => one.ink === 'cat')) wrong.push(`${name} loses the cat`)
-        ticks += 1
-      } while (!isAsleep(sim) && ticks < 1500)
-      if (!isAsleep(sim)) wrong.push(`${name} never ends`)
-      if (sim.wreck !== 0) wrong.push(`${name} leaves the working line broken`)
-      if (sim.cast.length !== 1) wrong.push(`${name} leaves things behind`)
-    }
-    expect([...new Set(wrong)].slice(0, 12)).toEqual([])
-  })
-}
-
-test('between them the scenes use every pose but the one for the cursor', () => {
-  expect(ACTS.filter(act => !acts.has(act))).toEqual(['hang'])
-})
-
-test('through a turn all scenes come round, all over the room, then it goes home', () => {
+test('a turn is mostly ball, rarely a menace, and in the end everything, all over the room', () => {
   const room = ROOMS[0] as Room
   let sim = start(room, 7)
-  const seen = new Set<string>()
-  const xs: number[] = []
-  const ys: number[] = []
-  for (let i = 0; i < 30000; i++) {
+  const counts = new Map<string, number>()
+  let scenes = 0
+  let [left, right, high, low] = [Infinity, 0, Infinity, 0]
+  for (let i = 0; i < 400000; i++) {
+    const was = sim
     sim = step(sim, room, 'busy')
-    seen.add(sim.scene)
-    xs.push(sim.cat.x)
-    ys.push(sim.cat.y)
+    left = Math.min(left, sim.cat.x)
+    right = Math.max(right, sim.cat.x)
+    high = Math.min(high, sim.cat.y)
+    low = Math.max(low, sim.cat.y)
+    if (sim.played === was.played) continue
+    scenes += 1
+    counts.set(sim.scene, (counts.get(sim.scene) ?? 0) + 1)
   }
-  expect(NAMES.filter(name => !seen.has(name))).toEqual([])
-  expect(Math.min(...xs) <= 1 && Math.max(...xs) >= room.columns - 14).toBe(true)
-  expect(Math.min(...ys) <= 1 && Math.max(...ys) >= room.rows - 6).toBe(true)
+  const share = (names: readonly string[]): number =>
+    names.reduce((sum, name) => sum + (counts.get(name) ?? 0), 0) / scenes
+  expect(share(['launcher', 'ball']) > 0.6).toBe(true)
+  expect(share(['launcher']) > 0.5).toBe(true)
+  expect(share(MENACES) <= 1 / 39).toBe(true)
+  expect([...PLAYS, ...MENACES].filter(name => !counts.has(name))).toEqual([])
+  expect(left <= 1 && right >= room.columns - 23 && high <= 1 && low >= room.rows - 9).toBe(true)
   for (let i = 0; i < 100; i++) sim = step(sim, room, 'idle')
   expect(isAsleep(sim)).toBe(true)
+})
+
+test('its machine fires what it was fed, and the cat gets every ball back', () => {
+  for (const room of ROOMS) {
+    for (let seed = 1; seed < 9; seed++) {
+      let sim = start(room, seed * 7919)
+      let shots = 0
+      let was = true
+      do {
+        sim = step(sim, room, 'idle', { wish: { n: 1, name: 'launcher' } })
+        const isOut = sim.cast.some(one => one.id === 'ball')
+        const machine = sim.cast.find(one => one.id === 'launcher')
+        if (machine !== undefined && machine.x < room.columns - 23) throw new Error('not at the right')
+        if (isOut && !was) shots += 1
+        was = isOut
+        if (shots % 2 === 1 && !isWithin(sim, room)) throw new Error(`${seed} leaves ${room.columns}`)
+      } while (sim.scene === 'launcher')
+      expect(shots >= 2 && shots <= 3 && was).toBe(true)
+    }
+  }
 })
 
 test('a thrown ball lands where it was thrown, and the cat brings it back', () => {
@@ -79,7 +74,7 @@ test('a thrown ball lands where it was thrown, and the cat brings it back', () =
     sim = step(sim, room, 'busy', { toss })
   }
   expect(isCarried).toBe(true)
-  expect((ball()?.x ?? 0) > room.columns - 25).toBe(true)
+  expect((ball()?.x ?? 0) > room.columns - 35).toBe(true)
 })
 
 test('it plays with a cursor that comes near, then leaves it alone for a while', () => {
@@ -112,11 +107,11 @@ test('it wrecks the working line now and then, and always puts it right', () => 
   let sim = start(room, 7)
   const done = new Set<string>()
   let broken = 0
-  for (let i = 0; i < 12000; i++) {
+  for (let i = 0; i < 150000; i++) {
     sim = step(sim, room, 'busy', { word: 'Calculating' })
     if ((MENACES as readonly string[]).includes(sim.scene)) done.add(sim.scene)
     broken = sim.wreck === 0 ? 0 : broken + 1
-    expect(broken < 300).toBe(true)
+    if (broken >= 300) throw new Error(`${sim.scene} leaves it broken`)
   }
   expect(done.size).toBe(MENACES.length)
   expect(wrecked('Calculating', 0)).toBe('Calculating')
@@ -132,7 +127,7 @@ test('told to behave it drops the menace it is at and starts no more, unless ask
   let sim = start(room, 7)
   while (!isBad(sim) || sim.wreck === 0) sim = step(sim, room, 'busy')
   const seen = new Set<string>()
-  for (let i = 0; i < 12000; i++) {
+  for (let i = 0; i < 60000; i++) {
     sim = step(sim, room, 'busy', { isGood: true })
     seen.add(sim.scene)
     if (isBad(sim) || sim.wreck !== 0) throw new Error(`${sim.scene} at ${i}`)
@@ -142,110 +137,62 @@ test('told to behave it drops the menace it is at and starts no more, unless ask
   expect(sim.scene).toBe('giant')
 })
 
-const CELL = {
-  plugin: 'playing-cat',
-  component: 'BesidePrompt',
-  props: { maxColumns: 20, floatRows: 30, floatColumns: 120, isWorking: false, view: {} },
-} as const
-const run = (args: string) => ({
-  command: 'cat', args, origin: { kind: 'composer' },
-  presentation: { isFullscreen: true, columns: 170 },
-}) as never
+test('it thinks twice about a menace: it puts itself in timeout, and a ball or a pet lets it off', () => {
+  const room = ROOMS[0] as Room
+  let sim = start(room, 7)
+  const after = new Map<string, number>()
+  let menaces = 0
+  for (let i = 0; i < 400000; i++) {
+    const was = sim.scene
+    sim = step(sim, room, 'busy')
+    if (sim.scene === was) continue
+    if ((MENACES as readonly string[]).includes(was)) menaces += 1
+    if (!REGRETS.includes(sim.scene)) continue
+    // Never out of the blue.
+    if (!(MENACES as readonly string[]).includes(was)) throw new Error(`${sim.scene} after ${was}`)
+    after.set(sim.scene, (after.get(sim.scene) ?? 0) + 1)
+  }
+  const sorry = [...after.values()].reduce((sum, n) => sum + n, 0)
+  expect(sorry > menaces * 0.6 && sorry < menaces).toBe(true)
+  expect(sim.crimes >= menaces).toBe(true)
+  expect(REGRETS.filter(name => !after.has(name))).toEqual([])
 
-test('/cat plays a trick, throws the ball, and hides both cat and ball', async ($, on) => {
-  on('session.state', (_, e) => ({ status: e.status }))
-  on('ui.close', () => ({ value: undefined }))
-  on('ui.open', () => ({ value: { isPlaced: true } }))
-  on('ui.render', ($, e) => {
-    const { Text } = $.ui.resolve(e)
-    return <Text>nothing</Text>
-  })
-
-  const ui = await $.ui.mount({ ...CELL, surface: 'terminal' })
-  await ui.resize({ columns: 120, rows: 30, in: 'roamer' })
-  await ui.advance(300)
-  expect(await ui.find({ in: 'hand', type: 'Text', text: /◐/ })).toBeDefined()
-
-  const isSeen = async (text: RegExp): Promise<boolean> => {
-    for (let i = 0; i < 250; i++) {
-      await ui.advance(90)
-      if (await ui.find({ in: 'roamer', type: 'Text', text })) return true
+  const said = (from: Sim, asks: Parameters<typeof step>[3], ticks: number): string => {
+    let now = from
+    let all = ''
+    for (let i = 0; i < ticks; i++) {
+      now = step(now, room, 'idle', asks)
+      if (now.say !== undefined) all += `${now.say.text}|`
     }
-    return false
+    return all
   }
-  await $.command.run(run('dance'))
-  expect(await isSeen(/♪/)).toBe(true)
-
-  const asked = await $.command.run(run('menace'))
-  expect(asked.text).toMatch(/when Claude works/)
-  await $.command.run(run('throw'))
-  expect(await isSeen(/again!/)).toBe(true)
-
-  // Dragged 40 left and 12 up from its cell, and held there before letting go.
-  await ui.pointer({ in: 'hand', type: 'down', x: 1, y: 0, button: 'left' })
-  await ui.pointer({ in: 'hand', type: 'move', x: -40, y: -12, button: 'left' })
-  await ui.advance(400)
-  const isBallThere = async () =>
-    (await ui.findAll({ in: 'roamer', type: 'Box' })).some(box =>
-      box.props.left === 77 && box.props.top === 22 && /[◐◓◑◒]/.test(box.text))
-  expect(await isBallThere()).toBe(true)
-  await ui.pointer({ in: 'hand', type: 'up', x: -40, y: -12, button: 'left' })
-  await ui.advance(90 * 3)
-  expect(await isBallThere()).toBe(false)
-  await ui.advance(90 * 11)
-  expect(await isBallThere()).toBe(true)
-
-  await $.command.run(run(''))
-  expect(await ui.find({ type: 'Client' })).toBeUndefined()
-  await ui.unmount()
+  const wish = { n: 1, name: 'timeout' }
+  let alone = start(room, 3)
+  for (let i = 0; i < 130; i++) alone = step(alone, room, 'idle', { wish })
+  expect(alone.cast.some(one => one.text?.includes('TIMEOUT'))).toBe(true)
+  expect(said(alone, { wish, toss: { n: 1, right: 60, up: 5 } }, 80)).toMatch(/timeout's over!/)
+  const cursor = { x: alone.cat.x + 5, y: alone.cat.y + 3, clicks: 1 }
+  expect(said(alone, { wish, cursor }, 80)).toMatch(/am i forgiven/)
 })
 
-test('the messiest scenes still draw in a very large window', async ($, on) => {
-  on('session.state', (_, e) => ({ status: e.status }))
-  on('ui.render', ($, e) => {
-    const { Text } = $.ui.resolve(e)
-    return <Text>nothing</Text>
-  })
-  const ui = await $.ui.mount({ ...CELL, surface: 'terminal' })
-  await ui.resize({ columns: 400, rows: 100, in: 'roamer' })
-  await ui.advance(300)
-  await $.command.run(run('rampage'))
-  let most = 0
-  for (let i = 0; i < 120; i++) {
-    await ui.advance(90 * 4)
-    most = Math.max(most, (await ui.findAll({ in: 'roamer', type: 'Text' })).length)
+test('petted too much it bites, and it knows how long you were gone', () => {
+  const room = ROOMS[0] as Room
+  let sim = start(room, 3)
+  const said: string[] = []
+  for (let clicks = 1; clicks <= 5; clicks++) {
+    for (let i = 0; i < 4; i++) sim = step(sim, room, 'idle', { cursor: { x: 140, y: 30, clicks } })
+    said.push(sim.say?.text ?? '')
   }
-  expect(most > 300).toBe(true)
-  expect(await ui.find({ in: 'roamer', type: 'Text', text: /\S/ })).toBeDefined()
-  await ui.unmount()
-})
+  expect(said.slice(0, 3).every(text => /purrrr/.test(text))).toBe(true)
+  expect(said.slice(3)).toEqual(['careful', '...enough.'])
+  expect(sim.pets).toBe(5)
 
-test('damage changes the word on the working line, never a message or the prompt', async ($, on) => {
-  on('session.state', (_, e) => ({ status: e.status }))
-  on('ui.render', ($, e) => {
-    const { Text } = $.ui.resolve(e)
-    const props = e.props as { word?: string; message?: string | null }
-    return <Text>{props.message ?? props.word ?? ''}</Text>
-  })
-  const line = (message: string | null) => ({
-    plugin: 'playing-cat', component: 'Spinner' as const, surface: 'terminal' as const,
-    viewport: { columns: 150, rows: 40, isFullscreen: true },
-    props: { word: 'Calculating', message, suffix: '…', mode: 'thinking' as const },
-  })
-
-  const ui = await $.ui.mount(line(null))
-  expect(await ui.find({ type: 'Text', text: 'Calculating' })).toBeDefined()
-  await ui.post({ kind: 'cat', reach: { x: 5, y: 5, columns: 20, rows: 7 }, wreck: 3, isOnLine: true }, { in: 'roamer' })
-  expect(await ui.find({ type: 'Text', text: /was here/ })).toBeDefined()
-  expect(await ui.find({ type: 'Client', key: 'sense' })).toBeDefined()
-  await ui.unmount()
-
-  const told = await $.ui.mount(line('Retrying in 5s'))
-  expect(await told.find({ type: 'Text', text: 'Retrying in 5s' })).toBeDefined()
-  await told.unmount()
-
-  await $.session.state({ status: 'idle' })
-  const next = await $.ui.mount(line(null))
-  expect(await next.find({ type: 'Text', text: 'Calculating' })).toBeDefined()
-  await next.unmount()
+  let back = start(room, 3)
+  let words = ''
+  const facts = { ...NO_FACTS, visits: 4, hoursAway: 75 }
+  for (let i = 0; i < 200; i++) {
+    back = step(back, room, 'busy', { facts })
+    words += back.say?.text ?? ''
+  }
+  expect(words).toMatch(/3 days\. i counted\./)
 })

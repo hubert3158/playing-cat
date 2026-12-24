@@ -1,6 +1,6 @@
 import type { ClientModule } from 'claude-code'
 
-import type { Mood } from '../types'
+import type { Mood } from '../../types'
 import { CAPTION, draw } from './scene'
 import type { Ink } from './scene'
 

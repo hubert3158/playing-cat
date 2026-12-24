@@ -1,4 +1,4 @@
-import type { Mood } from '../types'
+import type { Mood } from '../../types'
 
 export type Ink = 'cat' | 'ball' | 'zzz' | 'floor'
 export type Run = { text: string; ink: Ink }
